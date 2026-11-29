@@ -267,10 +267,8 @@ class WelcomeWorker:
     def _payload(self, row):
         return {
             "content": (
-                f"Welcome <@{row['user_id']}>! ⚡ Pro alerts hit Discord within ~6 seconds. "
-                f"Tap **Try Pro free** in <#{self.plan_guide}> for 3 free days ($0 today), "
-                f"then pick your feeds and notifications in <#{self.notification_guide}>. "
-                "Glad you're here!"
+                f"Welcome <@{row['user_id']}>! ⚡ 3 free Pro days in <#{self.plan_guide}>, "
+                f"setup in <#{self.notification_guide}>."
             ),
             "allowed_mentions": {
                 "parse": [],
