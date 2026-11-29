@@ -220,6 +220,9 @@ class ProAccessService:
         # Discord IDs whose Pro comes only from a free trial; None until the
         # first poll. The membership celebration waits for the paid start.
         self.trial_members = None
+        # Called with the Discord ID right after a purchase grants Pro (restores
+        # paused saved requests at once instead of on the next minute's sweep).
+        self.on_grant = None
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread = None
@@ -372,6 +375,12 @@ class ProAccessService:
                     first = discord_id not in granted
                     self.store.set_grant(discord_id, membership_id, True, now)
                     emit_event(self.event_sink, "pro_access_granted", component="pro-access")
+                    if self.on_grant is not None:
+                        try:
+                            self.on_grant(discord_id)
+                        except Exception as exc:
+                            emit_event(self.event_sink, "pro_access_error", component="pro-access",
+                                       phase="poll", **error_fields(exc))
                     if first:
                         self._dm(discord_id)
             except DiscordError as exc:

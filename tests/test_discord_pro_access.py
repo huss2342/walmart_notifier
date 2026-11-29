@@ -582,3 +582,16 @@ def test_poll_reports_who_is_only_on_a_free_trial(tmp_path):
     whop.rows = [member("mem_a"), member("mem_b", discord=OTHER)]  # trial converted
     svc.poll()
     assert svc.trial_members == frozenset()
+
+
+def test_purchase_grant_restores_paused_requests_at_once(tmp_path):
+    whop = Whop([member("mem_a")])
+    svc = service(tmp_path, whop)
+    resumed = []
+    svc.on_grant = resumed.append
+    svc.poll()
+    svc.poll()  # already granted: no second restore
+    assert resumed == [USER]
+    svc.on_grant = lambda _: 1 / 0  # a failed restore never blocks the grant
+    whop.rows = [member("mem_b", discord=OTHER)]
+    svc.poll()

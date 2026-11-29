@@ -21,6 +21,7 @@ _PAGE_SIZE = 1000
 # Personal-alert delivery re-verifies Pro/trial access before every DM, so
 # this saved-watch cleanup sweep (one member GET per owner) is housekeeping.
 _CLEANUP_SECONDS = 300
+_RESUME_SECONDS = 60  # paused watches of members back on Pro (purchases resume at once)
 # Join-trial discovery tolerates a short delay; expiry/revocation runs every
 # step from local state. A passing role-safety check is reused for grants.
 _MEMBER_SCAN_SECONDS = 60
@@ -362,6 +363,7 @@ class TrialService:
         self._thread = None
         self._member_after = self._request_after = None
         self._next_cleanup = 0
+        self._next_resume = 0
         self._next_scan = self._role_checked_until = 0
         self._last_error = self._last_poll = None
 
@@ -596,8 +598,6 @@ class TrialService:
                 failed = True
                 self._error(exc, "member")
         self._request_after = owners[-1] if len(owners) == 50 else None
-        if self._request_after is None:
-            failed = not self._resume_requests(now) or failed
         # Continue a long owner list next step and retry provider failures next
         # step; otherwise rest until the next sweep.
         if self._request_after is None and not failed:
@@ -606,7 +606,9 @@ class TrialService:
 
     def _resume_requests(self, now):
         """Restore paused watches of members who have Pro again (left members stay paused)."""
-        ok = True
+        if self.requests is None or now < self._next_resume:
+            return 0
+        ok, resumed = True, 0
         for user_id in self.requests.paused_owners(now=now)[:50]:
             if self._stop.is_set():
                 break
@@ -624,9 +626,12 @@ class TrialService:
                 continue
             if self._eligible(user_id, roles, self._current(now)):
                 restored = self.requests.resume_user(user_id, now=now)
+                resumed += 1
                 emit_event(self.event_sink, "requests_resumed", component="trials",
                            restored=len(restored))
-        return ok
+        if ok:  # provider failures retry on the next step
+            self._next_resume = now + _RESUME_SECONDS
+        return resumed
 
     def step(self, now=None):
         with self._lock:
@@ -651,6 +656,7 @@ class TrialService:
                     self._error(exc, "worker")
             for phase, operation, key in (
                 ("member", self._cleanup_requests, "cleaned"),
+                ("member", self._resume_requests, "resumed"),
                 (
                     "member",
                     lambda tick: self._scan_members(tick, grant_safe=grant_safe),

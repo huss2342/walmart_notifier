@@ -308,6 +308,16 @@ class DiscordNotifier:
                 )
 
             self.requests = self._optional("request-runtime", request_runtime)
+        pro = getattr(self.referrals, "pro", None)
+        if pro is not None and self.requests is not None:
+            runtime = self.requests
+
+            def resume_requests(discord_id):
+                worker = runtime.worker  # set once the request runtime has started
+                if worker is not None:
+                    worker.store.resume_user(discord_id)
+
+            pro.on_grant = resume_requests
         # Owner alarm when due channel alerts stop going out (5 minutes), and
         # revival of the sender thread; started with delivery.
         self.watchdog = None
