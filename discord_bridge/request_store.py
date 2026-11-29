@@ -33,6 +33,7 @@ LEASE_SECONDS = 60
 BACKLOG_GATHER_SECONDS = 60
 BACKLOG_MAX_GATHER_SECONDS = 5 * 60
 BUNDLE_LIMIT = 10
+PAUSED_KEEP_SECONDS = 30 * 86400  # paused watches of ex-Pro members are kept this long
 # Due older matches revalidated for one catch-up, highest value first; any
 # beyond this are counted and skipped with it, never sent as another DM.
 CATCHUP_SCAN_LIMIT = 1000
@@ -235,6 +236,12 @@ def initialize_requests(db):
             ON personal_request_alerts(item_id,state)""",
         """CREATE INDEX IF NOT EXISTS personal_request_matches_request
             ON personal_request_matches(request_id)""",
+        # Saved watches of members who lost Pro: kept (sending nothing) for
+        # PAUSED_KEEP_SECONDS and restored when Pro returns.
+        """CREATE TABLE IF NOT EXISTS personal_request_paused (
+            user_id TEXT NOT NULL,query TEXT NOT NULL,min_value_cents INTEGER,
+            created REAL NOT NULL,paused_at REAL NOT NULL,dm_status TEXT,
+            PRIMARY KEY(user_id,query))""",
     )
     for statement in statements:
         db.execute(statement)
@@ -1413,11 +1420,21 @@ class RequestStore:
                 "ORDER BY user_id LIMIT ?", (after, limit),
             )]
 
-    def revoke_user(self, user_id):
-        user_id = _user(user_id)
+    def revoke_user(self, user_id, *, now=None):
+        """Pro ended: stop the member's watches but keep them paused for 30 days."""
+        user_id, now = _user(user_id), _now(now)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             removed = _all(db, "SELECT * FROM personal_requests WHERE user_id=?", (user_id,))
+            status = db.execute(
+                "SELECT dm_status FROM personal_request_users WHERE user_id=?", (user_id,)
+            ).fetchone()
+            for row in removed:
+                db.execute(
+                    "INSERT OR REPLACE INTO personal_request_paused VALUES (?,?,?,?,?,?)",
+                    (user_id, row["query"], row.get("min_value_cents"), row["created"], now,
+                     status[0] if status else None),
+                )
             db.execute(
                 "DELETE FROM personal_request_matches WHERE request_id IN "
                 "(SELECT id FROM personal_requests WHERE user_id=?)", (user_id,),
@@ -1435,6 +1452,86 @@ class RequestStore:
 
         for row in removed:
             self._changed("delete", user_id, row)
+
+    def paused_owners(self, *, now=None):
+        """Members with paused watches; drops pauses older than PAUSED_KEEP_SECONDS."""
+        now = _now(now)
+        with self._db() as db:
+            db.execute(
+                "DELETE FROM personal_request_paused WHERE paused_at<?",
+                (now - PAUSED_KEEP_SECONDS,),
+            )
+            return [row[0] for row in db.execute(
+                "SELECT DISTINCT user_id FROM personal_request_paused ORDER BY user_id")]
+
+    def paused(self, user_id):
+        user_id = _user(user_id)
+        with self._db() as db:
+            return _all(
+                db, "SELECT query,min_value_cents,created,paused_at FROM personal_request_paused "
+                "WHERE user_id=? ORDER BY created,query", (user_id,),
+            )
+
+    def pause_many(self, user_id, rows, *, now=None, dm_status=None):
+        """Store watches as paused (owner restore of a lost list); they start with Pro."""
+        user_id, now = _user(user_id), _now(now)
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for row in rows:
+                query, _, _ = parse_query(row["query"])
+                minimum = row.get("min_value_cents")
+                if minimum is not None and (type(minimum) is not int or minimum < 0):
+                    raise ValueError("Invalid paused minimum")
+                db.execute(
+                    "INSERT OR REPLACE INTO personal_request_paused VALUES (?,?,?,?,?,?)",
+                    (user_id, query, minimum, row.get("created", now), now, dm_status),
+                )
+
+    def resume_user(self, user_id, *, now=None):
+        """Pro is back: restore the paused watches (no duplicates); return how many."""
+        user_id, now = _user(user_id), _now(now)
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            paused = _all(
+                db, "SELECT * FROM personal_request_paused WHERE user_id=? ORDER BY created,query",
+                (user_id,),
+            )
+            if not paused:
+                return []
+            have = {
+                (row[0], row[1]) for row in db.execute(
+                    "SELECT kind,matcher FROM personal_requests WHERE user_id=?", (user_id,))
+            }
+            db.execute(
+                "INSERT OR IGNORE INTO personal_request_users(user_id) VALUES (?)", (user_id,)
+            )
+            if paused[0]["dm_status"] == "ready":
+                # DMs worked before the pause; a failed send re-marks them.
+                db.execute(
+                    "UPDATE personal_request_users SET dm_status='ready' "
+                    "WHERE user_id=? AND channel_id IS NOT NULL", (user_id,),
+                )
+            rows = []
+            for item in paused:
+                try:
+                    query, kind, matcher = parse_query(item["query"])
+                except ValueError:
+                    continue
+                if (kind, matcher) in have:
+                    continue
+                have.add((kind, matcher))
+                cursor = db.execute(
+                    """INSERT INTO personal_requests
+                    (user_id,query,kind,matcher,created,updated,min_value_cents)
+                    VALUES (?,?,?,?,?,?,?)""",
+                    (user_id, query, kind, matcher, item["created"], now,
+                     item["min_value_cents"]),
+                )
+                rows.append(self._request(db, user_id, cursor.lastrowid))
+            db.execute("DELETE FROM personal_request_paused WHERE user_id=?", (user_id,))
+        for row in rows:
+            self._changed("add", user_id, row)
+        return rows
 
     def stats(self, *, now=None):
         now = _now(now)

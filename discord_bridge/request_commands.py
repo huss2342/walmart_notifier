@@ -290,6 +290,10 @@ class RequestCommands:
         )
         if not eligible or member["user"].get("bot", False):
             raise _PrivateError("Personal item requests are available to current Pro members only.")
+        try:  # back on Pro: restore watches paused when Pro ended (the sweep also does)
+            self.store.resume_user(user)
+        except Exception:
+            logging.getLogger(__name__).warning("paused request restore failed", exc_info=False)
         return user
 
     async def _send(self, interaction, content, **kwargs):
@@ -1120,7 +1124,7 @@ class RequestGateway:
                 if self._stop.is_set() or self._last_error == "gateway_identity":
                     break
                 emit_event(self._events, "worker_lifecycle", component="gateway",
-                           transition="retrying", retry_seconds=delay)
+                           transition="retrying", retry_after_seconds=delay)
                 if self._stop.wait(delay):
                     break
                 # A session that lasted a while starts the backoff over.

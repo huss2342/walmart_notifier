@@ -596,11 +596,37 @@ class TrialService:
                 failed = True
                 self._error(exc, "member")
         self._request_after = owners[-1] if len(owners) == 50 else None
+        if self._request_after is None:
+            failed = not self._resume_requests(now) or failed
         # Continue a long owner list next step and retry provider failures next
         # step; otherwise rest until the next sweep.
         if self._request_after is None and not failed:
             self._next_cleanup = now + _CLEANUP_SECONDS
         return cleaned
+
+    def _resume_requests(self, now):
+        """Restore paused watches of members who have Pro again (left members stay paused)."""
+        ok = True
+        for user_id in self.requests.paused_owners(now=now)[:50]:
+            if self._stop.is_set():
+                break
+            try:
+                roles = self._member(_id(user_id))
+            except DiscordError as exc:
+                if exc.status == 404 and exc.provider_code == 10007:
+                    continue  # not in the server now; keep the pause until it expires
+                ok = False
+                self._error(exc, "member")
+                continue
+            except Exception as exc:
+                ok = False
+                self._error(exc, "member")
+                continue
+            if self._eligible(user_id, roles, self._current(now)):
+                restored = self.requests.resume_user(user_id, now=now)
+                emit_event(self.event_sink, "requests_resumed", component="trials",
+                           restored=len(restored))
+        return ok
 
     def step(self, now=None):
         with self._lock:

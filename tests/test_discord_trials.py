@@ -88,6 +88,16 @@ class Requests:
     def revoke_user(self, user):
         self.users.discard(user)
         self.revoked.append(user)
+        self.paused = getattr(self, "paused", set()) | {user}
+
+    def paused_owners(self, *, now=None):
+        return sorted(getattr(self, "paused", set()), key=int)
+
+    def resume_user(self, user, *, now=None):
+        self.paused.discard(user)
+        self.users.add(user)
+        self.resumed = getattr(self, "resumed", []) + [user]
+        return [{"id": 1}]
 
 
 def setup(tmp_path, *, requests=None):
@@ -459,3 +469,20 @@ def test_put_accepted_after_expiry_is_removed_in_the_same_cycle(tmp_path):
     service.step()
     assert TRIAL not in discord.members[USER]["roles"]
     assert discord.writes[previous:] == [("PUT", USER), ("DELETE", USER)]
+
+
+def test_paused_requests_come_back_when_pro_returns(tmp_path):
+    requests = Requests()
+    service, discord, now, _ = setup(tmp_path, requests=requests)
+    discord.members[OTHER] = member(OTHER, roles=[PRO])
+    grant(service)
+    now[0] = 1100
+    service.step()  # trial expired: watches paused
+    assert requests.paused == {USER}
+    now[0] += 300
+    service.step()
+    assert not getattr(requests, "resumed", [])  # still no Pro
+    discord.members[USER]["roles"] = [PRO]  # bought Pro
+    now[0] += 300
+    service.step()
+    assert requests.resumed == [USER] and USER in requests.users

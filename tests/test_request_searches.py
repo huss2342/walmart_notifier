@@ -46,3 +46,35 @@ def test_status_accepts_dedicated_lane_with_existing_three_lanes():
                       for name in ('departments', 'keywords', 'priority', 'requests')]
     value['errors'] = [{'component': 'requests', 'code': 'requests-sync-failed'}]
     assert validate_status(value)['lanes'] == value['lanes']
+
+
+def test_lost_pro_pauses_watches_and_returning_pro_restores_them(tmp_path):
+    from discord_bridge.request_store import PAUSED_KEEP_SECONDS
+
+    store = RequestStore(tmp_path / 'requests.sqlite3')
+    user = '111111111111111111'
+    store.set_dm_status(user, 'ready', channel_id='333333333333333333')
+    store.add(user, 'couch', min_value=100, now=10)
+    store.add(user, 'mens hat', now=11)
+    store.revoke_user(user, now=100)
+    assert store.list(user) == [] and store.search_queries() == []
+    assert store.dm_status(user) == 'needs_test'
+    assert [p['query'] for p in store.paused(user)] == ['couch', 'mens hat']
+    assert store.paused_owners(now=200) == [user]
+    store.add(user, 'couch', now=150)  # re-added by hand meanwhile: no duplicate
+    restored = store.resume_user(user, now=300)
+    assert [r['query'] for r in restored] == ['mens hat']
+    assert sorted(r['query'] for r in store.list(user)) == ['couch', 'mens hat']
+    assert store.dm_status(user) == 'ready'
+    assert store.paused(user) == [] and store.resume_user(user) == []
+
+
+def test_paused_watches_expire_after_thirty_days(tmp_path):
+    from discord_bridge.request_store import PAUSED_KEEP_SECONDS
+
+    store = RequestStore(tmp_path / 'requests.sqlite3')
+    user = '111111111111111111'
+    store.pause_many(user, [{'query': 'bike', 'min_value_cents': 5000}], now=0)
+    assert store.paused_owners(now=PAUSED_KEEP_SECONDS - 1) == [user]
+    assert store.paused_owners(now=PAUSED_KEEP_SECONDS + 1) == []
+    assert store.resume_user(user) == []
