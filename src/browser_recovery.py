@@ -38,7 +38,7 @@ _RECOVERY_EVENTS = frozenset({
     "docker-start-requested", "docker-start-unavailable", "chrome-profile-selected",
     "recovery-already-running", "recovery-check-failed", "recovery-state-unavailable",
     "recovery-state-cleanup-unavailable", "recovery-started", "recovery-stopped",
-    "backend-unavailable",
+    "backend-unavailable", "host-stalled",
 })
 
 
@@ -104,6 +104,15 @@ _STARTUP_GRACE = 180
 _BACKEND_RETRY = 120
 _DOCKER_RETRY = 600
 _MAX_JSON = 16 * 1024
+# A starved host (e.g. many apps starting at once) delays heartbeats without
+# anything being wrong with the browser. Launches made then only spend the
+# hourly budget that a real browser outage needs right after.
+_STALL_TICK = 20      # one check taking this long means the host is stalled
+_STALL_GAP = 60       # supervisor woke this much later than its poll interval
+_STALL_SETTLE = 120   # no launches until the host has been responsive this long
+# A launch followed by a healthy heartbeat this much later worked; it no longer
+# counts toward the hourly cap, which exists to stop launches that do not help.
+_LAUNCH_REFUND = 900
 
 
 def _read_json(path: Path, limit: int = _MAX_JSON):
@@ -265,10 +274,13 @@ def recovery_decision(
 
 
 class RecoverySupervisor:
-    def __init__(self, root: Path, *, platform=None, now=None, dry_run=False):
+    def __init__(self, root: Path, *, platform=None, now=None, dry_run=False, monotonic=None):
         self.root = Path(root)
         self.platform = platform if platform is not None else HostPlatform()
         self.now = now if now is not None else time.time
+        self.monotonic = monotonic if monotonic is not None else time.monotonic
+        self._last_tick = None
+        self._quiet_until = 0.0
         self.dry_run = dry_run
         self.started_at = self.now()
         self.state = _load_state(self.root)
@@ -301,6 +313,9 @@ class RecoverySupervisor:
             self.state["refreshDisabled"] = True
         self.state["pausedUntil"] = max(self.state["pausedUntil"], signal.paused_until)
         if signal.age <= self.config["staleHeartbeatSeconds"]:
+            self.state["launches"] = [
+                stamp for stamp in self.state["launches"] if now - stamp < _LAUNCH_REFUND
+            ]
             self.state["refreshDisabled"] = signal.refresh == 0
             if signal.phase != "waiting-verification":
                 self.state["waitingVerification"] = False
@@ -330,6 +345,9 @@ class RecoverySupervisor:
 
     def tick(self) -> str:
         self.inputs = {}
+        started = self.monotonic()
+        gap = None if self._last_tick is None else started - self._last_tick
+        self._last_tick = started
         try:
             self.config = load_config(self.root)
         except (OSError, ValueError):
@@ -355,6 +373,10 @@ class RecoverySupervisor:
         signal = browser_signal(health, now)
         self._observe(signal, now)
         chrome_running = self.platform.chrome_running()
+        if self.monotonic() - started > _STALL_TICK or (
+            gap is not None and gap > self.config["pollSeconds"] + _STALL_GAP
+        ):
+            self._quiet_until = now + _STALL_SETTLE
         self.inputs = {
             "backend_reachable": health is not None, "chrome_running": chrome_running,
             "heartbeat_age_seconds": None if signal is None else round(signal.age, 3),
@@ -372,6 +394,8 @@ class RecoverySupervisor:
             return decision
         if decision != "launch-chrome":
             return decision
+        if now < self._quiet_until:
+            return "host-stalled"
         executable = self.platform.find_chrome()
         if executable is None:
             return "chrome-unavailable"

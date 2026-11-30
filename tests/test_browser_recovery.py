@@ -239,6 +239,65 @@ def test_missing_chrome_can_restart_after_cooldown_but_obeys_hourly_cap(tmp_path
     assert runner.tick() == "chrome-launched"
 
 
+class SlowPlatform(FakePlatform):
+    """Each health check advances the monotonic clock, like a starved host."""
+
+    def __init__(self, mono, delay, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.mono, self.delay = mono, delay
+
+    def health(self, root):
+        self.mono[0] += self.delay
+        return self.report
+
+
+def test_stalled_host_does_not_spend_launches_until_responsive_again(tmp_path):
+    clock, mono = [NOW], [0.0]
+    platform = SlowPlatform(mono, 25, heartbeat(500), running=True)
+    runner = supervisor(tmp_path, platform, clock, monotonic=lambda: mono[0])
+    assert runner.tick() == "host-stalled"
+    platform.delay = 1
+    for _ in range(3):
+        clock[0] += 30
+        mono[0] += 30
+        assert runner.tick() == "host-stalled"
+    clock[0] += 30
+    mono[0] += 30
+    assert runner.tick() == "chrome-launched"
+    assert platform.calls.count("chrome") == 1
+
+
+def test_supervisor_waking_late_counts_as_a_stall(tmp_path):
+    clock, mono = [NOW], [0.0]
+    platform = FakePlatform(heartbeat(500), running=False)
+    platform.report = heartbeat()
+    runner = supervisor(tmp_path, platform, clock, monotonic=lambda: mono[0])
+    assert runner.tick() == "healthy"
+    clock[0] += 200
+    mono[0] += 200
+    platform.report = heartbeat(500)
+    assert runner.tick() == "host-stalled"
+    clock[0] += 121
+    mono[0] += 30
+    assert runner.tick() == "chrome-launched"
+
+
+def test_launch_that_restored_heartbeat_is_refunded_from_hourly_cap(tmp_path):
+    platform = FakePlatform(heartbeat(500), running=False)
+    clock = [NOW]
+    runner = supervisor(tmp_path, platform, clock)
+    for _ in range(3):
+        assert runner.tick() == "chrome-launched"
+        clock[0] += 600
+    assert runner.tick() == "launch-hourly-limit"
+    # The last launch worked: a healthy heartbeat 15+ minutes later.
+    clock[0] += 300
+    platform.report = heartbeat()
+    assert runner.tick() == "healthy"
+    platform.report = heartbeat(500)
+    assert runner.tick() == "chrome-launched"
+
+
 def test_refresh_disabled_suppresses_chrome_but_can_restore_the_local_notifier(tmp_path):
     write_config(tmp_path, {})
     (tmp_path / "data" / "relay-settings.json").write_text(json.dumps({
