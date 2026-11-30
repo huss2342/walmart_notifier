@@ -2,6 +2,34 @@
 
 Updated November 12, 2026 (America/Chicago).
 
+## Coverage loop run 2 (November 30; no code change, 2.32.10 live since 10:24 today)
+
+2.32.10 was not running until this morning: Chrome reported manifest 2.32.10
+after its 02:38 restart, but the min_price=79 edge pages stayed at 3 min (live
+state: $80+ on pages 1-3 of 6, so 2.32.10 would read pages 4-5 every 40 s; the
+harness does). The extension was reloaded at **2026-11-30 10:24:45 CST**
+(Chrome's last_update_time); from then on page 4 (idle) is read with pages 1-3.
+So this window measured 2.32.9 code, and 2.32.10 is still unmeasured.
+Measured 47.5 h since run 1 (Nov 28 10:53 - Nov 30 10:20): **31 of 39 new $80+
+items surely on time, 79.5%** without outage items (31/40, 77.5%, with the one
+item behind the Nov 30 02:12-02:38 Chrome restart gap, min79 p1 1586 s). Since
+the 2.32.9 reload (106.3 h): 99/119, 83.2% (99/126 with 7 outage items).
+Late 8: 4 in a degraded stretch, Nov 29 21:00 - Nov 30 02:38, where the scanner
+tab stopped answering direct reads (`unavailable` outcomes) and fast reads fell
+from ~45 to 9-22 a minute until Chrome restarted (price_high p2 66 s, hot
+'furniture' 374/579 s, min79 p2 710 s; all on 30-48 s lanes normally); 3 seen
+first by the requests tab (q=kitchen page 10, 5025 s, never on any list or
+search; two office chairs on q=furniture, 4082 s, which 'chair'/'furniture' hot
+searches and min79 showed 4.5-11 min later); 1 member search 'ride on' (463 s,
+a restock). Without the degraded stretch: 31/35, 88.6%. No scheduler change:
+2.32.10's effect is not measured yet, and stacking a change would hide it.
+Proposal for the owner (not done): alarm when fast reads stay under ~30 a minute
+for 15 min (the alert server's heartbeat only checks that batches arrive; this
+stretch ran 5.6 h at reduced rate). 98% still needs more than ~48 reads a minute
+(search-first items), as in run 1.
+Next run: `python data/opt-20261126/remeasure.py --since "2026-11-30 10:25"`
+(new option; data/ is local, not in git). Rollback: none needed (docs only).
+
 ## Coverage loop run 1 (November 28; extension 2.32.10 reload pending, no backend change)
 
 Measured 58.9 h since the 2.32.9 reload (data/opt-20261126/remeasure-20261128-1053.txt):
