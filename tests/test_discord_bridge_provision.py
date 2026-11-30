@@ -1056,6 +1056,11 @@ def _add_mod_role(client, state, permissions):
     feedback["permission_overwrites"].append(
         {"id": mod["id"], "type": 0, "allow": str(MODERATOR_CHANNEL_ALLOW), "deny": "0"}
     )
+    # Owner grant 2026-11-30: Mod may watch #collector-health, view only.
+    health = next(c for c in client.channels if c["id"] == state["channels"]["collector-health"])
+    health["permission_overwrites"].append(
+        {"id": mod["id"], "type": 0, "allow": str(VIEW), "deny": "0"}
+    )
     return mod, feedback
 
 
@@ -1063,9 +1068,11 @@ def test_mod_role_with_moderation_bits_and_feedback_access_passes_audit(tmp_path
     client, _, state = apply_server(tmp_path)
     mod, feedback = _add_mod_role(client, state, MODERATOR_PERMISSIONS)
     assert audit(client, GUILD, state) == {**audit(client, GUILD, state), "ok": True}
-    # Mod reads #mod-feedback but no other private channel.
+    # Mod reads #mod-feedback, only views #collector-health, sees no other private channel.
     assert client.permissions(feedback["id"], [mod["id"]]) & VIEW
-    for key in ("audit", "collector-health", "pro-all"):
+    health = client.permissions(state["channels"]["collector-health"], [mod["id"]])
+    assert health & VIEW and not health & (SEND | HISTORY)
+    for key in ("audit", "pro-all"):
         assert not client.permissions(state["channels"][key], [mod["id"]]) & VIEW
 
 
@@ -1078,13 +1085,32 @@ def test_mod_role_beyond_moderation_bits_is_a_finding(tmp_path, extra):
     assert any(mod["id"] in finding for finding in result["findings"])
 
 
-def test_mod_overwrite_on_any_other_private_channel_is_a_finding(tmp_path):
+@pytest.mark.parametrize(
+    ("key", "allow"),
+    [("audit", VIEW), ("pro-all", VIEW), ("collector-health", None)],
+)
+def test_mod_overwrite_beyond_its_channels_is_a_finding(tmp_path, key, allow):
     client, _, state = apply_server(tmp_path)
     mod, _ = _add_mod_role(client, state, MODERATOR_PERMISSIONS)
-    health = next(c for c in client.channels if c["id"] == state["channels"]["collector-health"])
-    health["permission_overwrites"].append(
-        {"id": mod["id"], "type": 0, "allow": str(VIEW), "deny": "0"}
+    channel = next(c for c in client.channels if c["id"] == state["channels"][key])
+    channel["permission_overwrites"] = [
+        o for o in channel["permission_overwrites"] if o["id"] != mod["id"]
+    ]
+    # None: the health grant widened past View Channel (history and posting).
+    allow = VIEW | HISTORY | SEND if allow is None else allow
+    channel["permission_overwrites"].append(
+        {"id": mod["id"], "type": 0, "allow": str(allow), "deny": "0"}
     )
     result = audit(client, GUILD, state)
     assert not result["ok"]
-    assert any("collector-health" in finding for finding in result["findings"])
+    assert any(key in finding for finding in result["findings"])
+
+
+def test_mod_channel_grant_is_capped_at_the_feedback_grant():
+    from discord_bridge.layout import CATEGORIES, permission_overwrites
+
+    ops = next(c for c in CATEGORIES if c.audience == "operations")
+    roles = {"starter": "300000000000000001", "pro": "300000000000000002",
+             "moderator": "300000000000000011"}
+    with pytest.raises(ValueError):
+        permission_overwrites(GUILD, BOT, roles, ops, moderator_allow=MODERATOR_CHANNEL_ALLOW | 8)

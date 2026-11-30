@@ -67,8 +67,14 @@ EVERYONE_PERMISSIONS = ADD_REACTIONS
 # channels the mod can already read. No ban, roles, channels or invites; Pro
 # access still comes only from the Pro role, never from Mod.
 MODERATOR_PERMISSIONS = KICK_MEMBERS | MANAGE_MESSAGES | MODERATE_MEMBERS
-# What Mod may do in #mod-feedback, the one private channel it can read.
+# What Mod may do in #mod-feedback.
 MODERATOR_CHANNEL_ALLOW = READER_PERMISSIONS | SEND_MESSAGES | EMBED_LINKS | ATTACH_FILES
+# The only private channels Mod can see. The owner granted #collector-health
+# View Channel alone on 2026-11-30 (no history, no posting).
+MODERATOR_CHANNEL_ALLOWS = {
+    "delivery-errors": MODERATOR_CHANNEL_ALLOW,
+    "collector-health": VIEW_CHANNEL,
+}
 
 ROLE_NAMES = {"starter": "Starter", "pro": "Pro"}
 OPTIONAL_ROLE_NAMES = {"moderator": "Mod"}
@@ -220,7 +226,7 @@ def permission_overwrites(
     application_commands: bool = False,
     public_commands: bool = False,
     pro_media: bool = False,
-    moderator_access: bool = False,
+    moderator_allow: int = 0,
 ) -> list[dict]:
     """Explicit ACLs avoid role-combination leaks and public creation windows."""
     public = category.audience == "everyone"
@@ -231,8 +237,10 @@ def permission_overwrites(
         raise ValueError("Public commands require a community chat channel")
     if pro_media and not chat:
         raise ValueError("Pro media requires a community chat channel")
-    if moderator_access and category.audience != "operations":
+    if moderator_allow and category.audience != "operations":
         raise ValueError("Moderator access is only for a private operations channel")
+    if moderator_allow & ~MODERATOR_CHANNEL_ALLOW:
+        raise ValueError("Moderator channel access exceeds the #mod-feedback grant")
     reader_allow = (READER_PERMISSIONS | (SEND_MESSAGES if chat else 0)) if public else 0
     if public_commands:
         reader_allow |= USE_APPLICATION_COMMANDS
@@ -257,10 +265,9 @@ def permission_overwrites(
                 # Discord requires Send Messages even for private slash replies.
                 role_allow |= USE_APPLICATION_COMMANDS | SEND_MESSAGES
             result.append({"id": roles[role], "type": 0, "allow": str(role_allow), "deny": "0"})
-    if moderator_access and "moderator" in roles:
+    if moderator_allow and "moderator" in roles:
         result.append({
-            "id": roles["moderator"], "type": 0,
-            "allow": str(MODERATOR_CHANNEL_ALLOW), "deny": "0",
+            "id": roles["moderator"], "type": 0, "allow": str(moderator_allow), "deny": "0",
         })
     result.append(
         {"id": bot_user_id, "type": 1, "allow": str(BOT_RUNTIME_PERMISSIONS), "deny": "0"}

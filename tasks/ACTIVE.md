@@ -18,6 +18,11 @@ longer checks Pro Trial. `server.json` dropped `roles.trial` and
 server.json): `data/trial-retire-20261130/`. `trials.sqlite3` stays on the DB
 volume, unused. Whop trialers still get the regular Pro role (`pro_access.py`).
 
+Follow-up: the owner gave Mod View Channel (only) on #collector-health. Layout
+now codifies it (`MODERATOR_CHANNEL_ALLOWS`), so the audit is clean (0 findings
+on the live server). The spent one-time Windows task
+`ReviewerAlerts-TrialCleanupChat` was deleted.
+
 ## Coverage loop run 2 (November 30; no code change, 2.32.10 live since 10:24 today)
 
 2.32.10 was not running until this morning: Chrome reported manifest 2.32.10

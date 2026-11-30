@@ -212,8 +212,8 @@ path) may stop, starve or silently drop them:
 
 - Budget: channel sends (`discord-route`/`discord-delivery` threads) own the
   shared client. Background workers (`api._BACKGROUND_THREADS`: welcome,
-  membership, trials, request runtime and DMs, privacy audit, pro-access,
-  free-role, referrals, watchdog) get at most 15 of the 25 requests a second
+  membership, request access, request runtime and DMs, privacy audit,
+  pro-access, free-role, referrals, watchdog) get at most 15 of the 25 requests a second
   and 2 sockets, 5 a second and 1 socket while channel alerts are due
   (`DiscordClient.prioritize`). Channel sends always keep 4 sockets. A Discord
   global 429 met by a background caller pauses background only; one met by a

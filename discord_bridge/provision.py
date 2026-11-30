@@ -24,6 +24,7 @@ from .layout import (
     CREATE_INVITE,
     EVERYONE_PERMISSIONS,
     MANAGE_ROLES,
+    MODERATOR_CHANNEL_ALLOWS,
     MODERATOR_PERMISSIONS,
     OPTIONAL_CHANNELS,
     OPTIONAL_ROLE_NAMES,
@@ -436,7 +437,7 @@ def _resource_findings(
             application_commands=spec.key == "item-requests",
             public_commands=spec.key == "general",
             pro_media=spec.key == "general",
-            moderator_access=spec.key == "delivery-errors",
+            moderator_allow=MODERATOR_CHANNEL_ALLOWS.get(spec.key, 0),
         )
         try:
             if _acl(channel.get("permission_overwrites")) != _acl(expected_acl):
@@ -712,7 +713,9 @@ def provision(
                     guild_id, bot_user_id, state["roles"], category,
                     public_commands=not is_category and action["key"] == "general",
                     pro_media=not is_category and action["key"] == "general",
-                    moderator_access=not is_category and action["key"] == "delivery-errors",
+                    moderator_allow=(
+                        0 if is_category else MODERATOR_CHANNEL_ALLOWS.get(action["key"], 0)
+                    ),
                 ),
             }
             if not is_category:
