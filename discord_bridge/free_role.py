@@ -1,7 +1,7 @@
 """Keep a "Free" role on every member without Pro so the owner can @ them.
 
 A reconciler rather than event hooks: Pro arrives through Whop's own bot, the
-Get Pro worker and trials, so diffing member roles covers every path at once.
+Get Pro worker and manual grants, so diffing member roles covers every path at once.
 The role has zero permissions and stays non-mentionable; the server owner can
 still mention it.
 """

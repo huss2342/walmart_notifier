@@ -2,6 +2,22 @@
 
 Updated November 12, 2026 (America/Chicago).
 
+## Discord-only trial retired (November 30; live)
+
+Owner asked to remove the old complimentary Discord trial (not the Whop 3-day
+trial). Removed: `/trial` and `/mytrial` commands, the **Pro Trial** role
+(`1566898622258221178`), owner-only **#trial-management** (`1566900700267675822`),
+and `trials.py`, `trial_commands.py`, `trial_ui.py`, `trial_setup.py`,
+`mytrial_commands.py` with their tests. No one held the role; the last grant
+expired 2026-11-28 21:04 UTC. The saved-request pause/resume sweep that lived in
+`trials.py` moved to `discord_bridge/request_access.py` (Pro role only, thread
+`discord-request-access`, log component `request-access`). The privacy audit now
+always allows the bot Manage Roles (Pro checkout and the Free role need it) and no
+longer checks Pro Trial. `server.json` dropped `roles.trial` and
+`channels.trial-management`. Backups (role, channel, overwrites, commands, old
+server.json): `data/trial-retire-20261130/`. `trials.sqlite3` stays on the DB
+volume, unused. Whop trialers still get the regular Pro role (`pro_access.py`).
+
 ## Coverage loop run 2 (November 30; no code change, 2.32.10 live since 10:24 today)
 
 2.32.10 was not running until this morning: Chrome reported manifest 2.32.10

@@ -71,7 +71,7 @@ MODERATOR_PERMISSIONS = KICK_MEMBERS | MANAGE_MESSAGES | MODERATE_MEMBERS
 MODERATOR_CHANNEL_ALLOW = READER_PERMISSIONS | SEND_MESSAGES | EMBED_LINKS | ATTACH_FILES
 
 ROLE_NAMES = {"starter": "Starter", "pro": "Pro"}
-OPTIONAL_ROLE_NAMES = {"trial": "Pro Trial", "moderator": "Mod"}
+OPTIONAL_ROLE_NAMES = {"moderator": "Mod"}
 CHANNEL_DISPLAY_NAMES = {
     "welcome": "💳-welcome",
     "how-it-works": "how-to-use",
@@ -155,7 +155,7 @@ CHANNELS = (
     Channel(
         "general",
         "community",
-        "Community chat with 10-second slowmode. Pro and Pro Trial can share links, "
+        "Community chat with 10-second slowmode. Pro members can share links, "
         "images and forwarded alerts; Free members have text-only chat. "
         "Never share account credentials or personal information.",
     ),
@@ -208,11 +208,6 @@ OPTIONAL_CHANNELS = (
         "Pro personal item requests. Use /request add, list, edit, delete or test-dm. "
         "Matches are sent only by DM. Enable server DMs; add as many requests as you like.",
     ),
-    Channel(
-        "trial-management", "operations",
-        "Owner-only Pro trial controls. Use /trial to grant, extend, revoke or list access, "
-        "and enable or disable the automatic welcome trial.",
-    ),
 )
 
 
@@ -247,11 +242,10 @@ def permission_overwrites(
     if application_commands:
         member_deny |= USE_APPLICATION_COMMANDS
     result = [{"id": guild_id, "type": 0, "allow": str(reader_allow), "deny": str(member_deny)}]
-    audience_roles = ("starter", "pro") + (("trial",) if "trial" in roles else ())
-    for role in audience_roles:
+    for role in ("starter", "pro"):
         allowed = category.audience == "starter" or (
-            category.audience == "pro" and role in {"pro", "trial"}
-        ) or (pro_media and role in {"pro", "trial"})
+            category.audience == "pro" and role == "pro"
+        ) or (pro_media and role == "pro")
         if allowed:
             # Discord posts a forward's note separately; slowmode blocks that
             # second message unless the member can bypass it here.
@@ -259,7 +253,7 @@ def permission_overwrites(
                 EMBED_LINKS | ATTACH_FILES | BYPASS_SLOWMODE
                 if pro_media else READER_PERMISSIONS
             )
-            if application_commands and role in {"pro", "trial"}:
+            if application_commands and role == "pro":
                 # Discord requires Send Messages even for private slash replies.
                 role_allow |= USE_APPLICATION_COMMANDS | SEND_MESSAGES
             result.append({"id": roles[role], "type": 0, "allow": str(role_allow), "deny": "0"})

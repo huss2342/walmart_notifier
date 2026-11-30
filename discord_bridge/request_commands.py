@@ -149,11 +149,10 @@ class _PrivateError(Exception):
 class RequestCommands:
     """Framework-independent handlers with an authenticated owner on every path."""
 
-    def __init__(self, client, state, store, *, event_sink=None, trial_store=None):
+    def __init__(self, client, state, store, *, event_sink=None):
         self.client, self.state, self.store = client, state, store
         self.guild, self.pro, self.channel = _configuration(state)
         self._events = event_sink
-        self.trial_store = trial_store
         self._views = weakref.WeakValueDictionary()
         self._modals = weakref.WeakValueDictionary()
 
@@ -283,12 +282,7 @@ class RequestCommands:
             or not isinstance(member.get("roles"), list)
         ):
             raise DiscordError()
-        trial = self.state.get("roles", {}).get("trial")
-        eligible = self.pro in member["roles"] or (
-            trial is not None and trial in member["roles"] and self.trial_store is not None
-            and self.trial_store.active(user)
-        )
-        if not eligible or member["user"].get("bot", False):
+        if self.pro not in member["roles"] or member["user"].get("bot", False):
             raise _PrivateError("Personal item requests are available to current Pro members only.")
         try:  # back on Pro: restore watches paused when Pro ended (the sweep also does)
             self.store.resume_user(user)
@@ -1058,7 +1052,6 @@ class RequestGateway:
         stop_event=None,
         event_sink=None,
         referral_handler=None,
-        trial_service=None,
     ):
         self.enabled = bool(enabled)
         self.client, self.state, self.store = client, state, store
@@ -1067,7 +1060,6 @@ class RequestGateway:
         self._events = event_sink
         self._referral_handler = referral_handler
         self._copy_link = CopyLinkHandler()
-        self._trial_service = trial_service
         self._thread, self._loop, self._gateway = None, None, None
         self._connected, self._last_error = False, None
         self._last_interaction_at = None
@@ -1139,10 +1131,7 @@ class RequestGateway:
     async def _connect(self):
         discord = _sdk()
         self._loop = asyncio.get_running_loop()
-        handler = RequestCommands(
-            self.client, self.state, self.store, event_sink=self._events,
-            trial_store=self._trial_service.store if self._trial_service is not None else None,
-        )
+        handler = RequestCommands(self.client, self.state, self.store, event_sink=self._events)
         gateway = discord.Client(
             intents=discord.Intents.none(), allowed_mentions=discord.AllowedMentions.none()
         )
@@ -1152,25 +1141,6 @@ class RequestGateway:
         tree.add_command(
             build_request_command_group(handler), guild=discord.Object(id=int(handler.guild))
         )
-        trial_handler = None
-        mytrial_handler = None
-        if self._trial_service is not None:
-            from .mytrial_commands import MyTrialCommands, build_mytrial_command
-            from .trial_commands import TrialCommands, build_trial_command_group
-
-            trial_handler = TrialCommands(
-                self.client, self.state, self._trial_service, event_sink=self._events,
-            )
-            tree.add_command(
-                build_trial_command_group(trial_handler),
-                guild=discord.Object(id=int(handler.guild)),
-            )
-            if _id(self.state.get('channels', {}).get('general')):
-                mytrial_handler = MyTrialCommands(
-                    self.client, self.state, self._trial_service, event_sink=self._events,
-                )
-                tree.add_command(build_mytrial_command(mytrial_handler),
-                                 guild=discord.Object(id=int(handler.guild)))
 
         async def mark_ready():
             if self._stop.is_set() or gateway.is_closed():
@@ -1210,37 +1180,14 @@ class RequestGateway:
             self._last_error = "gateway_event"
             self._event("gateway_error")
 
-        def is_trial(interaction):
-            data = getattr(interaction, "data", None)
-            return (
-                trial_handler is not None and isinstance(data, dict) and data.get("name") == "trial"
-            )
-
         async def command_error(interaction, error):
-            if mytrial_handler is not None and (getattr(interaction, 'data', None) or {}).get(
-                'name'
-            ) == 'mytrial':
-                await mytrial_handler.error(interaction, error)
-                return
-            await (trial_handler if is_trial(interaction) else handler).error(interaction, error)
+            await handler.error(interaction, error)
 
         tree.on_error = command_error
 
         @gateway.event
         async def on_interaction(interaction):
             self._last_interaction_at = time.time()
-            custom_id = (getattr(interaction, "data", None) or {}).get("custom_id", "")
-            if trial_handler is not None and isinstance(custom_id, str) and custom_id.startswith(
-                "trial-ui:"
-            ):
-                parts = custom_id.split(":")
-                view = trial_handler._views.get(parts[1]) if len(parts) == 3 else None
-                if not interaction.response.is_done():
-                    if not self._connected or self._stop.is_set():
-                        await trial_handler.error(interaction)
-                    elif view is None or view.is_finished():
-                        await trial_handler.expired_controls(interaction)
-                return
             if self._copy_link.accepts(interaction):
                 if not interaction.response.is_done():
                     await self._copy_link.handle(interaction)
@@ -1276,22 +1223,6 @@ class RequestGateway:
                 await handler.expired_controls(interaction)
 
         async def interaction_check(interaction):
-            if mytrial_handler is not None and (getattr(interaction, 'data', None) or {}).get(
-                'name'
-            ) == 'mytrial':
-                if not await mytrial_handler.guard(interaction):
-                    return False
-                if self._connected and not self._stop.is_set() and not gateway.is_closed():
-                    return True
-                await mytrial_handler.error(interaction)
-                return False
-            if is_trial(interaction):
-                if not await trial_handler.guard(interaction):
-                    return False
-                if self._connected and not self._stop.is_set() and not gateway.is_closed():
-                    return True
-                await trial_handler.error(interaction)
-                return False
             if not await handler.channel_guard(interaction):
                 return False
             if self._connected and not self._stop.is_set() and not gateway.is_closed():

@@ -174,7 +174,8 @@ _ENDPOINT_PART = re.compile(r"(?:[a-z@-]{1,32}|\{[a-z_]{1,20}\})?")
 _CALLERS = (
     ("discord-route", "channel"), ("discord-delivery", "channel"),
     ("discord-welcome", "welcome"), ("discord-membership", "membership"),
-    ("discord-trials", "trials"), ("discord-request-runtime", "request-runtime"),
+    ("discord-request-access", "request-access"),
+    ("discord-request-runtime", "request-runtime"),
     ("discord-requests", "personal"), ("discord-personal-requests", "gateway"),
     ("asyncio", "gateway"),
 )
@@ -186,13 +187,13 @@ def _caller():
 
 
 # Channel alert sends own the Discord budget. Background workers (role syncs,
-# welcomes, trials, request DMs, billing, the privacy audit, monitoring) get a
+# welcomes, request access sweeps, request DMs, billing, the privacy audit, monitoring) get a
 # capped share of it, a smaller one while channel alerts are due, and a
 # Discord global 429 they trigger pauses only them. Everything else (member
 # interactions, the CLI, tests) keeps the standard behaviour.
 _PRIORITY_THREADS = ("discord-route", "discord-delivery")
 _BACKGROUND_THREADS = (
-    "discord-welcome", "discord-membership", "discord-trials", "discord-request-runtime",
+    "discord-welcome", "discord-membership", "discord-request-access", "discord-request-runtime",
     "discord-requests", "discord-privacy-audit", "pro-access", "free-role",
     "membership-referrals", "delivery-watchdog",
 )

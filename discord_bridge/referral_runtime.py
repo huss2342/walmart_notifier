@@ -185,7 +185,7 @@ class ReferralRuntime:
                 roles = state.get("roles", {})
                 self.free = FreeRoleSync(
                     discord_client, guild_id=state["guild_id"], free_role=free_role,
-                    paid_roles=(roles.get("pro"), roles.get("trial")), event_sink=event_sink,
+                    paid_roles=(roles.get("pro"),), event_sink=event_sink,
                 )
         from .pro_access import CompositeHandler
 

@@ -60,7 +60,6 @@ class RequestWorker:
     def __init__(
         self, client, state, store, *, enabled=False, auditor=None, stop_event=None,
         event_sink=None,
-        trial_store=None,
     ):
         self.client, self.state, self.store = client, state, store
         self.enabled, self.event_sink = bool(enabled), event_sink
@@ -70,7 +69,6 @@ class RequestWorker:
         self.stop_event = stop_event if stop_event is not None else threading.Event()
         self.guild = state.get("guild_id")
         self.pro = state.get("roles", {}).get("pro")
-        self.trial_store = trial_store
         self._thread = None
         self._wake = threading.Event()
         self._cycle_lock = threading.Lock()
@@ -121,20 +119,11 @@ class RequestWorker:
             or not all(_snowflake(role) for role in roles)
         ):
             raise DiscordError("Invalid Discord member response")
-        trial = self.state.get("roles", {}).get("trial")
-        return self.pro in roles or (
-            trial is not None and trial in roles and self.trial_store is not None
-            and self.trial_store.active(user_id)
-        )
+        return self.pro in roles
 
     def _access_lost(self, job, now):
-        if self.trial_store is None:
-            self.store.revoke_user(job["user_id"])
-        else:
-            # Owner extensions and destructive watch cleanup must share the trial
-            # service's lock. This sender only cancels its current unsent job;
-            # the service makes the fresh, serialized decision about saved watches.
-            self.store.settle(job, "cancelled", now=now, reason="pro_access_lost")
+        # Pro ended: pause the member's saved watches (restored when Pro returns).
+        self.store.revoke_user(job["user_id"])
 
     def _failure(self, exc, *, phase, submitted=False, now=None, elapsed=0):
         self._cycle_failed = True

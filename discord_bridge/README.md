@@ -36,12 +36,12 @@ and evidence are in [the rollout record](../tasks/free-pro-launch-20261028.md).
   keys remain unchanged; owner posting templates are in
   [discord-updates-templates.md](../tasks/discord-updates-templates.md).
 - Member chat only in #general and #feature-requests, with 10-second slowmode.
-  General allows embeds and uploads only for Pro and Pro Trial; Free members
-  retain text-only chat. Pro and Pro Trial bypass slowmode only in General so
+  General allows embeds and uploads only for Pro; Free members
+  retain text-only chat. Pro bypasses slowmode only in General so
   a forward and its separate comment can both send. Free keeps the 10-second
   cooldown. Pro feeds remain read-only. Uploads and embeds remain
   blocked in #feature-requests. The native text-only AutoMod rule exempts Pro
-  and Pro Trial so their links and forwards work; it still blocks other members'
+  so their links and forwards work; it still blocks other members'
   common URLs, custom-emoji markup and role pings. Built-in Discord stickers and
   standard emoji may remain usable. The minimal bot cannot read AutoMod rules;
   verify them in Server Settings after changes. See the
@@ -63,101 +63,19 @@ and evidence are in [the rollout record](../tasks/free-pro-launch-20261028.md).
   existing message, with no separate upload, scrape or API send.
 - Two draft Whop products in [whop-products.json](whop-products.json).
 
-## Temporary Pro access
+## Pro trials and lost access
 
-Members can run `/mytrial` in **#general** for a private reply with their own
-trial status, local expiration date and time remaining. It has no member option
-and never changes access or sends a DM. Separate Pro access is reported without
-inventing a subscription expiration. The general channel alone explicitly allows
-members to use application commands; `/trial` retains owner-only permissions.
+Pro trials run through Whop (3 days, card required); trialing members get the
+regular **Pro** role from `pro_access.py`. The old Discord-only trial (Pro Trial
+role, `/trial`, `/mytrial`, #trial-management) was retired on 2026-11-30.
 
-Suggested announcement: **Check your free trial anytime: run `/mytrial` in
-#general to see your status and expiration. Only you can see the reply.**
-
-The optional trial feature grants Pro feeds and personal requests directly in
-Discord, without a Whop account. **Pro Trial** is a separate role; expiry only
-removes temporary access. Members retaining Whop's paid **Pro** keep their access
-and saved requests. When neither entitlement remains, the service deletes saved
-requests and cancels unsent personal alerts. An uncertain API response does not
-prove a member lost access.
+When a member loses Pro, `request_access.py` pauses their saved requests for 30
+days (they send nothing) and restores them once Pro returns; checkout restores
+them at once. An uncertain API response never counts as lost access.
 
 Discord's **Integrations → Reviewer Alerts Bridge → /request** role allowlist
-must include both **Pro** and **Pro Trial**, with only **#item-requests** allowed.
-This command allowlist is separate from channel overwrites: matching channel
-permissions alone do not permit the command. Active trials use the same private
-request replies and DM matching alerts as Pro. Members must allow server DMs and
-run `/request test-dm` before receiving personal alerts.
-
-In the owner-only **#trial-management** channel:
-
-```text
-/trial grant duration:7d
-/trial extend duration:7d
-/trial revoke
-/trial grant member:@person duration:7d
-/trial grant member:@person until:2026-11-10T18:00:00-06:00
-/trial extend member:@person duration:7d
-/trial revoke member:@person
-/trial list
-/trial welcome enabled:true hours:24
-/trial welcome enabled:false
-/trial welcome
-```
-
-Only the current server owner can operate these commands; each action checks
-fresh ownership and replies privately. Omit `member` to open a private selector
-for up to 25 members. Choose people, review the selection and press **Confirm**;
-selection alone changes no access. **Cancel** or expiry closes the controls
-without changes. Each selected member receives an individual result, including
-pending synchronization or a rejected change; existing active trials are not
-overwritten by a grant. Use `extend` to add time. Controls expire after three
-minutes of inactivity and must be reopened after a bot restart.
-
-`duration` accepts hours or days. Supply
-either `duration` or `until`; exact dates require a timezone. Trial timestamps
-are displayed in the viewer's local Discord time. List results are paginated.
-Grant and extension confirmations include a short optional message to copy to
-the recipient. Trials send no automatic DMs, public announcements or extra
-member pings.
-
-The welcome offer starts **off**, with a recommended 24-hour duration. It supports
-1–168 hours and applies only to future new members after enabling. One welcome
-trial is permitted per recorded Discord ID; leaving/rejoining and turning the
-offer off/on do not reset it. Turning it off stops new grants while existing
-expirations and request cleanup keep running. Member-list polling requires the
-existing **Server Members Intent**. Expiry is reconciled about every 15 seconds
-while the service runs; restart catches up overdue removals. During a Discord
-outage, channel access cannot be removed until its API recovers, while personal
-request eligibility still checks the saved expiry.
-
-Setup is explicit. Create an unprivileged, nonmentionable **Pro Trial** role,
-place the collector bot **above Pro Trial and below paid Pro**, and add only
-**Manage Roles** to its runtime permissions. The trial bot cannot manage paid
-Pro at that hierarchy. Review the exact channel/ACL plan before applying it:
-
-```powershell
-.venv/Scripts/python.exe -m discord_bridge.trial_setup plan --role TRIAL_ROLE_ID
-.venv/Scripts/python.exe -m discord_bridge.trial_setup bind --role TRIAL_ROLE_ID --channel TRIAL_CHANNEL_ID
-# After preparing the exact role, channel and ACLs and reviewing the dry run:
-.venv/Scripts/python.exe -m discord_bridge.trial_setup bind --role TRIAL_ROLE_ID --channel TRIAL_CHANNEL_ID --apply
-.venv/Scripts/python.exe -m discord_bridge.trial_setup register
-.venv/Scripts/python.exe -m discord_bridge.trial_setup register --apply
-```
-
-`plan` returns the owner-only channel creation payload and exact Pro-channel ACL
-updates. `bind` audits the complete server before saving the two IDs locally;
-it does not create resources or edit permissions. `register --apply` upserts only
-`/trial`, preserving `/request` and its overrides. Restart the existing live
-request runtime after binding. Its separate `trials.sqlite3` persists grant
-intents, expiry, welcome settings and one-time eligibility alongside the existing
-collector database. Keep one active runtime per trial ledger. No live setup is
-performed by importing these modules.
-
-For existing manual Pro promises, grant the recorded member their actual
-remaining expiry first. Then remove only a confirmed **manual** Pro assignment;
-the trial bot never removes Pro and cannot infer whether an existing Pro role
-came from payment. See [the trial task](../tasks/owner-trials-20261102.md) for
-scope, duration research and activation status.
+must include **Pro**, with only **#item-requests** allowed. Members must allow
+server DMs and run `/request test-dm` before receiving personal alerts.
 
 ## Referral discounts
 

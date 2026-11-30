@@ -491,13 +491,13 @@ NUMBERS |= {"searchHash"}
 NUMBERS |= {"status", "provider_code", "retry_after_seconds", "ratelimit_remaining",
             "search_matched", "below_minimum", "unavailable", "value_missing", "searched",
             "matched", "deduplicated", "held"}
-LABELS["caller"] = {"channel", "personal", "welcome", "membership", "trials", "gateway",
-                    "request-runtime", "other"}
+LABELS["caller"] = {"channel", "personal", "welcome", "membership", "trials", "request-access",
+                    "gateway", "request-runtime", "other"}
 LABELS["method"] = {"GET", "POST", "PATCH", "PUT", "DELETE"}
 # Delivery watchdog and isolated optional components (discord_bridge, 2026-11-26).
 EVENTS |= {"delivery_stalled", "delivery_recovered", "component_failed"}
-LABELS["component"] |= {"trials", "elite-signal", "back-again", "pruner", "log-writer",
-                        "watchdog", "runtime-status"}
+LABELS["component"] |= {"trials", "request-access", "elite-signal", "back-again", "pruner",
+                        "log-writer", "watchdog", "runtime-status"}
 LABELS["phase"] |= {"watchdog", "construct", "start", "stop", "plan"}
 LABELS["transition"] |= {"restarted"}
 NUMBERS |= {"stalled_seconds", "last_sent_age_seconds", "oldest_due_age_seconds", "due_items"}

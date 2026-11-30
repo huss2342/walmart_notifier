@@ -157,7 +157,7 @@ def test_background_holds_at_most_two_sockets_and_never_the_channel_ones(monkeyp
     client, factory, _ = socket_client(
         monkeypatch, *paused, *(SocketResponse() for _ in range(4))
     )
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="discord-trials") as workers:
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="discord-request-access") as workers:
         pending = [
             workers.submit(client.request, "GET", f"/guilds/{index}/members")
             for index in range(2)

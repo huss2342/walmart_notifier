@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-from pathlib import Path
 
 from .audit_guard import AuditGuard
 from .monitoring import emit_event, error_fields
@@ -41,7 +40,7 @@ class RequestRuntime:
         )
         self._thread = None
         self.worker = self.gateway = None
-        self.trials = None
+        self.access = None
         self._ready = False
         self._error = None
         self._reported_error = None
@@ -95,17 +94,11 @@ class RequestRuntime:
                 self.path, guild_id=self.state["guild_id"], event_sink=self.event_sink
             )
             store.on_release = self.release_hook
-            trial_args = {}
-            gateway_trial_args = {}
-            if self.state.get("roles", {}).get("trial"):
-                from .trials import TrialService
+            from .request_access import RequestAccessSweep
 
-                self.trials = TrialService(
-                    self.client, self.state, Path(self.path).parent / "trials.sqlite3",
-                    request_store=store, event_sink=self.event_sink,
-                )
-                trial_args["trial_store"] = self.trials.store
-                gateway_trial_args["trial_service"] = self.trials
+            self.access = RequestAccessSweep(
+                self.client, self.state, store, event_sink=self.event_sink
+            )
             worker = (self._worker_factory or RequestWorker)(
                 self.client,
                 self.state,
@@ -113,7 +106,6 @@ class RequestRuntime:
                 enabled=True,
                 stop_event=self._stop,
                 event_sink=self.event_sink,
-                **trial_args,
             )
             gateway = (self._gateway_factory or RequestGateway)(
                 self.client,
@@ -123,7 +115,6 @@ class RequestRuntime:
                 enabled=True,
                 stop_event=self._stop,
                 event_sink=self.event_sink,
-                **gateway_trial_args,
                 **(
                     {"referral_handler": self.referral_handler}
                     if self.referral_handler is not None
@@ -131,8 +122,7 @@ class RequestRuntime:
                 ),
             )
             self.worker, self.gateway = worker, gateway
-            if self.trials is not None:
-                self.trials.start()
+            self.access.start()
             gateway.start()
             worker.start()
             self._ready, self._error = True, None
@@ -146,7 +136,7 @@ class RequestRuntime:
         except Exception as exc:
             self._error = type(exc).__name__
             self._report_error(self._error, exc)
-            if self.worker is not None or self.gateway is not None or self.trials is not None:
+            if self.worker is not None or self.gateway is not None or self.access is not None:
                 self.stop()
             return False
 
@@ -175,7 +165,7 @@ class RequestRuntime:
     def stop(self):
         already_stopped = self._stop.is_set()
         self._stop.set()
-        for child in (self.gateway, self.worker, self.trials):
+        for child in (self.gateway, self.worker, self.access):
             if child is not None:
                 child.stop()
         if self._thread is not None and self._thread is not threading.current_thread():
@@ -188,7 +178,7 @@ class RequestRuntime:
     def is_alive(self):
         threads = [self._thread]
         threads.extend(
-            getattr(child, "_thread", None) for child in (self.gateway, self.worker, self.trials)
+            getattr(child, "_thread", None) for child in (self.gateway, self.worker, self.access)
         )
         return any(thread is not None and thread.is_alive() for thread in threads)
 
@@ -208,5 +198,5 @@ class RequestRuntime:
             "last_error": self._error,
             "gateway": gateway,
             "delivery": delivery,
-            "trials": self.trials.health() if self.trials is not None else {"enabled": False},
+            "request_access": self.access.health() if self.access is not None else None,
         }

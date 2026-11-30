@@ -179,7 +179,7 @@ _NUMBERS = {
 }
 _ENUMS = {
     "component": {"channel", "personal", "request-runtime", "gateway", "welcome", "membership",
-                  "referrals", "trials", "elite-signal", "back-again", "pruner", "log-writer",
+                  "referrals", "request-access", "elite-signal", "back-again", "pruner", "log-writer",
                   "watchdog", "runtime-status"},
     "transition": {"started", "stopped", "ready", "disconnected", "error", "recovered", "queued",
                    "rearmed", "restocked", "restarted", "retrying"},
@@ -229,7 +229,7 @@ _ENUMS = {
         "plan",
     },
     "reason": _REASONS,
-    "caller": {"channel", "personal", "welcome", "membership", "trials", "gateway",
+    "caller": {"channel", "personal", "welcome", "membership", "request-access", "gateway",
                "request-runtime", "other"},
     "method": {"GET", "POST", "PATCH", "PUT", "DELETE"},
 }

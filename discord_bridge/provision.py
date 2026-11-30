@@ -300,9 +300,10 @@ def _role_findings(
                     "Create Invite/View Channels are permitted."
                 )
         elif role_id in bot_roles:
-            allowed = PROVISION_PERMISSIONS if allow_setup else BOT_RUNTIME_PERMISSIONS
-            if "trial" in state["roles"]:
-                allowed |= MANAGE_ROLES
+            # Manage Roles: the bot grants Pro on checkout (pro_access.py) and
+            # syncs the Free role (free_role.py).
+            allowed = (PROVISION_PERMISSIONS if allow_setup else BOT_RUNTIME_PERMISSIONS)
+            allowed |= MANAGE_ROLES
             if permissions & ~allowed:
                 findings.append(
                     f"Bot role {role_id}: remove privileges beyond "
@@ -316,25 +317,6 @@ def _role_findings(
                     f"Role {role_id}: unexpected privileged base permissions "
                     "can bypass the intended policy."
                 )
-    if "trial" in state["roles"]:
-        roles = {role["id"]: role for role in snapshot["roles"]}
-        trial = roles.get(state["roles"]["trial"], {})
-        pro = roles.get(state["roles"].get("pro"), {})
-        positions = [roles[role_id].get("position") for role_id in bot_roles if role_id in roles]
-        if (
-            not positions or any(type(p) is not int for p in positions)
-            or type(trial.get("position")) is not int
-            or type(pro.get("position")) is not int
-            # Since 2026-11-16 the bot grants paid Pro itself (Discord-first checkout,
-            # pro_access.py), so it may sit above Pro; it must still outrank Pro Trial.
-            or not trial["position"] < max(positions)
-        ):
-            findings.append("Trial bot must be above Pro Trial.")
-        if not any(
-            int(roles.get(role_id, {}).get("permissions", "0")) & MANAGE_ROLES
-            for role_id in bot_roles
-        ):
-            findings.append("Trial bot requires Manage Roles for temporary access.")
     return findings
 
 
@@ -451,7 +433,7 @@ def _resource_findings(
             state["bot_user_id"],
             state["roles"],
             category,
-            application_commands=spec.key in {"item-requests", "trial-management"},
+            application_commands=spec.key == "item-requests",
             public_commands=spec.key == "general",
             pro_media=spec.key == "general",
             moderator_access=spec.key == "delivery-errors",
