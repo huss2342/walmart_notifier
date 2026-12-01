@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from discord_bridge.ai_judge import AiJudge
 from discord_bridge.api import DiscordClient, DiscordError
 from discord_bridge.audit_guard import AuditGuard
 from discord_bridge.classification import classify_product
@@ -763,6 +764,8 @@ class DiscordNotifier:
             "privacy": part(self.audit_guard, lambda: self.audit_guard.status(), {}),
             # Owner alarm: due channel alerts unsent for DISCORD_STALL_SECONDS.
             "watchdog": part(self.watchdog, lambda: self.watchdog.status(), {"enabled": False}),
+            # Local AI judge for request AI checks; the alert server watch pings the owner when it stays down.
+            "ai_judge": part(AiJudge.current(), lambda: AiJudge.current().status(), {"enabled": False}),
             # Optional components that failed and were switched off.
             "components": {"failed": dict(self.component_errors)},
             # Channel sends own the Discord budget; background gets a share.

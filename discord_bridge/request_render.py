@@ -15,6 +15,8 @@ from .payload_limits import payload_problems
 TITLE_CHARS = 80
 MATCHED_CHARS = 60
 SINGLE_MATCHED_CHARS = 1000
+AI_SKIPPED = ("⚠️ AI check skipped: our AI checker had an internal issue, so this match was sent "
+              "without checking it against your description.")
 _MARKDOWN = re.compile(r"([\\*_~`|\[\]<>])")
 
 
@@ -73,6 +75,7 @@ def render_bundle_message(jobs, *, part=None, parts=None, shown=None, total=None
             f" · {money(item.get('value_cents'))}\n"
             f"Matched: {plain(', '.join(job['queries']), MATCHED_CHARS)}"
             + (" · ✓ AI-checked" if job.get("ai_checked") else "")
+            + (" · ⚠️ AI check skipped (internal issue)" if job.get("ai_skipped") else "")
         )
     return {
         "content": content,
@@ -130,6 +133,8 @@ def render_request_message(job):
         if len(described) > SINGLE_MATCHED_CHARS:
             described = described[: SINGLE_MATCHED_CHARS - 1] + "…"
         lines.append(f"✓ AI-checked: {described}")
+    if job.get("ai_skipped"):
+        lines.append(AI_SKIPPED)
     if item.get("value_cents") is None:
         lines.append("Value: not shown on the listing, so check it before claiming.")
     lines.append(f"Observed: <t:{int(job['observed'])}:R>")

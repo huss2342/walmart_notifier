@@ -975,7 +975,7 @@ class RequestStore:
             request for request in requests
             if _matches(request, item, terms=terms, via=request["via"])
         ]
-        checked = []
+        checked, skipped = [], []
         if any(_ai_question(request) for request in matches):
             answers = dict(db.execute(
                 "SELECT check_id,p FROM personal_request_ai WHERE item_id=?", (row["item_id"],)
@@ -988,6 +988,9 @@ class RequestStore:
                     continue  # The AI said this is not what the member described.
                 if p is not None:
                     checked.append(request.get("description") or request["query"])
+                elif question:
+                    # No answer (the AI is down or slow): send it as if the request had no AI check.
+                    skipped.append(request.get("description") or request["query"])
                 kept.append(request)
             matches = kept
         if not matches:
@@ -997,6 +1000,7 @@ class RequestStore:
             "catchup": _catchup(row.get("catchup")),
             "item": item,
             "ai_checked": checked,
+            "ai_skipped": skipped,
             "queries": [request["query"] for request in matches],
             "search_queries": [request["query"] for request in matches
                                if request["via"] == "search"],

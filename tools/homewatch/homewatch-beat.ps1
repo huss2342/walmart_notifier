@@ -40,6 +40,13 @@ while ($true) {
             $beat.dm_ok = [bool]($req.delivery.running -and $req.delivery.last_poll_status -eq 'ok')
             $beat.dm_due_age = $req.delivery.queue.oldest_due_age_seconds
         }
+        $ai = $h.discord.ai_judge
+        if ($ai -and $ai.enabled) {
+            # Request AI checks: down means matches go out unchecked (never blocked).
+            $beat.ai_ok = [bool]$ai.ok
+            $beat.ai_failing_seconds = $ai.failing_seconds
+            $beat.ai_error = $ai.error_type
+        }
         if (-not $beat.bot_ok) { $beat.bot_error = "health status $($h.status)" }
     } catch {
         $beat.bot_error = ($_.Exception.GetType().Name)
