@@ -102,6 +102,23 @@ def test_json_log_allowlists_fields_and_correlates_without_payloads(tmp_path):
     assert len(row["run_id"]) == 32
 
 
+def test_ai_judge_and_discord_request_sync_events_are_kept_as_counts(tmp_path):
+    monitor = DeliveryMonitor(tmp_path, entry_point="collector_worker", console=False)
+    assert monitor.emit("ai_judge", outcome="warmed_up", elapsed_seconds=29.7)
+    assert monitor.emit("ai_judge", outcome="answered", questions=2, yes=1, elapsed_seconds=0.21,
+                        title="PRIVATE listing", question="PRIVATE salt and pepper grinder")
+    assert monitor.emit("ai_judge", outcome="unavailable", error_type="TimeoutError", elapsed_seconds=6.0)
+    assert monitor.emit("elite_signal", outcome="watch_loaded", watches=3, searches=5, ai_checks=2)
+    assert monitor.emit("elite_signal", outcome="discord_requests_sent", members=9, stored=1)
+    warm, answered, down, watch, synced = records(monitor.path)
+    assert (warm["event"], warm["outcome"], warm["elapsed_seconds"]) == ("ai_judge", "warmed_up", 29.7)
+    assert (answered["questions"], answered["yes"], answered["outcome"]) == (2, 1, "answered")
+    assert (down["outcome"], down["error_type"]) == ("unavailable", "TimeoutError")
+    assert watch["ai_checks"] == 2
+    assert (synced["outcome"], synced["members"], synced["stored"]) == ("discord_requests_sent", 9, 1)
+    assert "PRIVATE" not in monitor.path.read_text(encoding="utf-8")
+
+
 def test_rotation_keeps_a_bounded_number_of_complete_json_files(tmp_path):
     monitor = DeliveryMonitor(
         tmp_path, entry_point="collector_worker", console=False, max_bytes=700, backups=2

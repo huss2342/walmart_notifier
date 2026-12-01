@@ -60,6 +60,8 @@ _EVENTS = {
     "pro_access_dm_failed",
     "discord_api",
     "elite_signal",
+    # Local AI judge (ai_judge.py): warm-up and per-title answers, counts only.
+    "ai_judge",
     # Delivery watchdog (delivery_watchdog.py) and isolated optional parts.
     "delivery_stalled",
     "delivery_recovered",
@@ -176,6 +178,11 @@ _NUMBERS = {
     "last_sent_age_seconds",
     "oldest_due_age_seconds",
     "due_items",
+    "ai_checks",
+    "members",
+    "stored",
+    "questions",
+    "yes",
 }
 _ENUMS = {
     "component": {"channel", "personal", "request-runtime", "gateway", "welcome", "membership",
@@ -184,7 +191,8 @@ _ENUMS = {
     "transition": {"started", "stopped", "ready", "disconnected", "error", "recovered", "queued",
                    "rearmed", "restocked", "restarted", "retrying"},
     "outcome": {"not_submitted", "rejected", "accepted", "unknown", "watch_loaded",
-                "watch_unavailable"},
+                "watch_unavailable", "discord_requests_sent", "discord_requests_failed",
+                "answered", "unavailable", "warmed_up", "warm_up_failed"},
     "rate_limit_source": {source.value for source in RateLimitSource},
     "reward_state": {"pending", "applying", "applied", "used", "void", "exception"},
     "provider_error": {"invalid_response", "closed", "operation_timeout", "network_failure",
