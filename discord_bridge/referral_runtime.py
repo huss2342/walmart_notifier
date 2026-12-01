@@ -191,6 +191,23 @@ class ReferralRuntime:
 
         self.handler = CompositeHandler(
             referral_handler, pro_handler, redeem_handler, account_handler)
+        # One-time Pro nudges (DM) and forwarding of members' DMs to the owner.
+        # The Gateway finds the relay on the handler it already receives.
+        self.nudge = None
+        if self.pro is not None and os.environ.get("DISCORD_PRO_NUDGE", "1") != "0":
+            from .pro_nudge import DMRelay, NudgeStore, ProNudgeWorker
+
+            roles = state.get("roles", {})
+            self.nudge = ProNudgeWorker(
+                discord_client, self.pro,
+                NudgeStore(_billing_db(path.parent, "pro_nudge.sqlite3")),
+                guild_id=state["guild_id"],
+                excluded_roles=(roles.get("pro"), roles.get("moderator"), roles.get("starter")),
+                collector_path=os.environ.get("DISCORD_QUEUE_PATH"),
+                event_sink=event_sink,
+            )
+            self.handler.dm_relay = DMRelay(
+                discord_client, self.nudge.owner_id, event_sink=event_sink)
 
     def start(self):
         self.service.start()
@@ -198,6 +215,8 @@ class ReferralRuntime:
             self.pro.start()
         if self.free is not None:
             self.free.start()
+        if self.nudge is not None:
+            self.nudge.start()
 
     def stop(self):
         close_handler = getattr(self.handler, "close", None)
@@ -211,6 +230,8 @@ class ReferralRuntime:
             self.pro.stop()
         if self.free is not None:
             self.free.stop()
+        if self.nudge is not None:
+            self.nudge.stop()
 
     def is_alive(self):
         return self.service.is_alive()

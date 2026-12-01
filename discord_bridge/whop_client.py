@@ -602,6 +602,47 @@ class WhopClient:
             _invalid(True)
         return row
 
+    def create_winback_promo(self, code, *, amount_off, idempotency_key):
+        """One personal, one-use code: flat ``amount_off`` dollars off the first month.
+
+        Open to returning customers (not new-users-only) so a member whose trial
+        ended can use it on the no-trial checkout.
+        """
+        code = _promo_code(code)
+        _intent(idempotency_key)
+        if type(amount_off) is not int or not 1 <= amount_off <= 15:
+            raise ValueError("Invalid winback discount")
+        payload = {
+            "account_id": self.company_id,
+            "amount_off": amount_off,
+            "base_currency": "usd",
+            "code": code,
+            "new_users_only": False,
+            "promo_duration_months": 1,
+            "promo_type": "flat_amount",
+            "one_per_customer": True,
+            "existing_memberships_only": False,
+            "unlimited_stock": False,
+            "stock": 1,
+            "variant_ids": list(self.variant_ids),
+        }
+        if len(self.product_ids) == 1:
+            payload["product_id"] = self.product_ids[0]
+        row = self._promo(
+            self._request("POST", "/promo_codes", payload, idempotency_key=idempotency_key),
+            ambiguous=True,
+        )
+        if (
+            row.get("code") != code
+            or row["promo_type"] != "flat_amount"
+            or float(row["amount_off"]) != float(amount_off)
+            or row["one_per_customer"] is not True
+            or row["unlimited_stock"] is not False
+            or row["status"] != "active"
+        ):
+            _invalid(True)
+        return row
+
     def create_checkout(self, plan_id, *, metadata, redirect_url, idempotency_key):
         """Personal checkout session; payments/memberships inherit its metadata."""
         _intent(idempotency_key)

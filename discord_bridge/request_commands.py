@@ -1171,9 +1171,12 @@ class RequestGateway:
         discord = _sdk()
         self._loop = asyncio.get_running_loop()
         handler = RequestCommands(self.client, self.state, self.store, event_sink=self._events)
-        gateway = discord.Client(
-            intents=discord.Intents.none(), allowed_mentions=discord.AllowedMentions.none()
-        )
+        relay = getattr(self._referral_handler, "dm_relay", None)
+        intents = discord.Intents.none()
+        # Members' replies to the bot's DMs are forwarded to the owner. DM text
+        # needs no privileged Message Content intent.
+        intents.dm_messages = relay is not None
+        gateway = discord.Client(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self._gateway = gateway
         gateway._request_handler = handler
         tree = discord.app_commands.CommandTree(gateway)
@@ -1218,6 +1221,18 @@ class RequestGateway:
         async def on_error(_event, *_args, **_kwargs):
             self._last_error = "gateway_event"
             self._event("gateway_error")
+
+        if relay is not None:
+            @gateway.event
+            async def on_message(message):
+                author = getattr(message, "author", None)
+                if getattr(message, "guild", None) is not None or getattr(author, "bot", True):
+                    return
+                urls = [a.url for a in getattr(message, "attachments", ())]
+                await asyncio.get_running_loop().run_in_executor(
+                    None, relay.forward, str(author.id),
+                    getattr(author, "global_name", None) or getattr(author, "name", ""),
+                    getattr(message, "content", ""), urls)
 
         async def command_error(interaction, error):
             await handler.error(interaction, error)

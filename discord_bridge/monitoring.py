@@ -58,6 +58,9 @@ _EVENTS = {
     "pro_access_error",
     "free_role_error",
     "pro_access_dm_failed",
+    "pro_nudge_scan",
+    "pro_nudge_error",
+    "owner_dm_forwarded",
     "discord_api",
     "elite_signal",
     # Local AI judge (ai_judge.py): warm-up and per-title answers, counts only.
@@ -165,6 +168,8 @@ _NUMBERS = {
     "expires_at_max",
     "profiles",
     "restored",
+    "nudged",
+    "dm_closed",
     "exceptions",
     "changed",
     "ratelimit_remaining",
@@ -606,7 +611,7 @@ class DeliveryMonitor:
         if self.console:
             level = logging.INFO
             if event in {"worker_error", "dispatch_failed", "privacy_blocked", "welcome_error",
-                         "referral_error", "pro_access_error", "free_role_error",
+                         "referral_error", "pro_access_error", "free_role_error", "pro_nudge_error",
                          "delivery_stalled", "component_failed"}:
                 level = logging.ERROR
             elif event in {"dispatch_retry", "dispatch_throttled", "audit_throttled",

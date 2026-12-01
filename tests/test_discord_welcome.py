@@ -112,7 +112,11 @@ def test_baseline_skips_history_and_new_join_gets_only_its_own_mention(tmp_path)
     assert f"<#{STATE['channels']['how-it-works']}>" in payload["content"]
     assert "@everyone" not in json.dumps(payload)
     assert payload["enforce_nonce"] is True and len(payload["nonce"]) <= 25
-    assert "embeds" not in payload and "components" not in payload
+    assert "embeds" not in payload
+    # Only the shared Pro checkout button; its reply is private to the tapper.
+    [row] = payload["components"]
+    [button] = row["components"]
+    assert button["custom_id"] == "pro:checkout:v1" and "url" not in button
     assert advance(worker, clock)["sent"] == 0
     assert len(posts(client)) == 1
     assert USER not in json.dumps(worker.health())

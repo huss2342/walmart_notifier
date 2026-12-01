@@ -21,6 +21,7 @@ from pathlib import Path
 from .api import DiscordError, retry_local_contention
 from .audit_guard import AuditGuard
 from .monitoring import emit_event, error_fields
+from .pro_access import pro_button
 from .request_store import member_ref
 
 _ID = re.compile(r"[0-9]{17,20}\Z")
@@ -270,6 +271,9 @@ class WelcomeWorker:
                 f"Welcome <@{row['user_id']}>! ⚡ 3 free Pro days in <#{self.plan_guide}>, "
                 f"setup in <#{self.notification_guide}>."
             ),
+            # Same button as #welcome: the tap answers privately with the
+            # member's own checkout link (ProCheckoutHandler allows "greeting").
+            "components": [{"type": 1, "components": [pro_button("Try Pro free – 3 days")]}],
             "allowed_mentions": {
                 "parse": [],
                 "users": [row["user_id"]],
