@@ -25,7 +25,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -37,6 +37,7 @@ NUDGE_AFTER_SECONDS = 2 * 86400
 SCAN_SECONDS = 600
 MAX_PER_SCAN = 5
 WINBACK_OFF_DOLLARS = 5
+WINBACK_DAYS = 7
 HIGH_VALUE_CENTS = 8000
 _ID = re.compile(r"[0-9]{17,20}\Z")
 _DM_CLOSED = 50007  # Cannot send messages to this user
@@ -219,7 +220,8 @@ class ProNudgeWorker:
         return (
             "Hey 👋 Your Pro trial ended, so here's a one-time offer just for you: "
             f"**${WINBACK_OFF_DOLLARS} off your first month** ({price}).\n\n"
-            f"Your code **{code.upper()}** is already filled in: <{view['url']}>\n"
+            f"Your code **{code.upper()}** is already filled in (good for {WINBACK_DAYS} days): "
+            f"<{view['url']}>\n"
             f"After that it's {self._founding_line(view)}. Cancel anytime.\n\n"
             f"{ONE_TIME}"
         )
@@ -255,8 +257,11 @@ class ProNudgeWorker:
         else:
             code = self.store.code(uid) or ("back" + secrets.token_hex(4))
             self.store.record(uid, kind, "code", now, code=code)
+            expires = datetime.fromtimestamp(now + WINBACK_DAYS * 86400, timezone.utc)
             self.provider.create_winback_promo(
-                code, amount_off=WINBACK_OFF_DOLLARS, idempotency_key=f"winback:{uid}:{code}")
+                code, amount_off=WINBACK_OFF_DOLLARS,
+                expires_at=expires.strftime("%Y-%m-%dT%H:00:00.000Z"),
+                idempotency_key=f"winback:{uid}:{code}")
             url = view["url"] + ("&" if "?" in view["url"] else "?") + urlencode({"promoCode": code})
             content = self.winback_text({**view, "url": url}, code)
         self.store.record(uid, kind, "sending", now, code=code)

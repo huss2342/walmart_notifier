@@ -602,7 +602,7 @@ class WhopClient:
             _invalid(True)
         return row
 
-    def create_winback_promo(self, code, *, amount_off, idempotency_key):
+    def create_winback_promo(self, code, *, amount_off, expires_at, idempotency_key):
         """One personal, one-use code: flat ``amount_off`` dollars off the first month.
 
         Open to returning customers (not new-users-only) so a member whose trial
@@ -625,6 +625,7 @@ class WhopClient:
             "unlimited_stock": False,
             "stock": 1,
             "variant_ids": list(self.variant_ids),
+            "expires_at": _date(expires_at),
         }
         if len(self.product_ids) == 1:
             payload["product_id"] = self.product_ids[0]
@@ -635,7 +636,8 @@ class WhopClient:
         if (
             row.get("code") != code
             or row["promo_type"] != "flat_amount"
-            or float(row["amount_off"]) != float(amount_off)
+            # Dollars per the docs; tolerate cents in the response.
+            or float(row["amount_off"]) not in (float(amount_off), float(amount_off * 100))
             or row["one_per_customer"] is not True
             or row["unlimited_stock"] is not False
             or row["status"] != "active"

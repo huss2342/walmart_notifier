@@ -59,7 +59,8 @@ class FakeProvider:
         return [r for r in self.rows
                 if discord_id is None or r["metadata"]["discord_user_id"] == discord_id]
 
-    def create_winback_promo(self, code, *, amount_off, idempotency_key):
+    def create_winback_promo(self, code, *, amount_off, expires_at, idempotency_key):
+        assert expires_at.endswith("Z")
         self.promos.append((code, amount_off, idempotency_key))
         return {"code": code}
 
@@ -140,7 +141,7 @@ def test_cancelled_trial_after_launch_gets_personal_code_once(tmp_path):
     assert off == 5 and code.startswith("back") and code in key
     [(to, text)] = discord.sent
     assert to == OLD and code.upper() in text and f"promoCode={code}" in text
-    assert "$10 instead of $15" in text
+    assert "$10 instead of $15" in text and "good for 7 days" in text
     w.scan()
     assert len(discord.sent) == 1 and len(provider.promos) == 1
 
