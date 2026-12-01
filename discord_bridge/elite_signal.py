@@ -18,11 +18,15 @@ import http.client
 import json
 import os
 import queue
+import re
 import threading
+import unicodedata
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from discord_bridge.ai_judge import AiJudge
 
 SIGNAL_TRANSITIONS = {"queued", "rearmed", "restocked"}
 SIGNAL_ROUTE = "pro-all"  # Every available item has this route; FREE-only items are out of stock.
@@ -35,15 +39,40 @@ KEEPALIVE_SECONDS = 45
 ATTEMPTS = 3
 WATCH_REFRESH_SECONDS = 15
 WATCH_STALE_SECONDS = 120
+# Members' Discord /request watches go to Elite (for "Import from Discord" in the app) when they change,
+# and at least this often.
+DISCORD_REQUESTS_EVERY_SECONDS = 600
+_WORD = re.compile(r"[^\W_]+")
+
+
+def _tokens(text: str) -> str:
+    return " " + " ".join(_WORD.findall(unicodedata.normalize("NFKC", text).casefold())) + " "
+
+
+def _mentions(title_tokens: str, word: str) -> bool:
+    """Loose version of Elite's whole-word match (plural/singular of the last word): a superset is fine,
+    it only means asking the AI one question too many."""
+    phrase = _tokens(word).strip()
+    if not phrase:
+        return False
+    forms = {phrase, phrase + "s", phrase + "es"}
+    if phrase.endswith("s"):
+        forms.add(phrase[:-1])
+    return any(f" {form} " in title_tokens for form in forms)
 
 
 class EliteSignal:
-    def __init__(self, url: str, key: str, event_sink=None, *, opener=None, watch=False):
+    def __init__(self, url: str, key: str, event_sink=None, *, opener=None, watch=False, ai_judge=None):
         if not url.startswith(("http://", "https://")):
             raise ValueError("ELITE_SIGNAL_URL must be an http(s) URL")
         if not 32 <= len(key) <= 256 or any(c.isspace() for c in key):
             raise ValueError("ELITE_SIGNAL_KEY must be 32-256 non-space characters")
         self.url, self.key, self.event_sink = url, key, event_sink
+        self.ai_judge = ai_judge
+        # Set by the notifier: () -> {discord_id: [request, ...]} for "Import from Discord".
+        self.discord_requests = None
+        self._discord_digest = None
+        self._discord_sent_at = 0.0
         self.opener = opener or urllib.request.urlopen
         self.persistent = opener is None
         self._conn: http.client.HTTPConnection | None = None
@@ -63,7 +92,7 @@ class EliteSignal:
         key = os.environ.get("ELITE_SIGNAL_KEY", "").strip()
         if not url or not key:
             return None
-        return cls(url, key, event_sink, watch=True)
+        return cls(url, key, event_sink, watch=True, ai_judge=AiJudge.from_env(event_sink))
 
     def _emit(self, **fields):
         if self.event_sink is not None:
@@ -93,14 +122,62 @@ class EliteSignal:
                     raise ValueError("invalid watch")
             if type(watch["minValueCents"]) is not int or watch["keywordMode"] not in ("all", "any"):
                 raise ValueError("invalid watch")
+        checks = []
+        for check in body.get("aiChecks") or []:
+            if (isinstance(check, dict) and isinstance(check.get("id"), str) and re.fullmatch(r"[0-9a-f]{16}", check["id"])
+                    and isinstance(check.get("question"), str) and 0 < len(check["question"]) <= 500
+                    and isinstance(check.get("words"), list) and isinstance(check.get("categoryIds"), list)):
+                checks.append(check)
         self._watch = {"watches": watches, "categoryMap": dict(body.get("categoryMap") or {}),
-                       "searches": [q for q in body["searches"] if isinstance(q, str) and q.strip()][:50]}
+                       "searches": [q for q in body["searches"] if isinstance(q, str) and q.strip()][:50],
+                       "aiChecks": checks[:200]}
         self._watch_at = time.time() if now is None else now
 
     def _fresh_watch(self):
         if self._watch is None or time.time() - self._watch_at > WATCH_STALE_SECONDS:
             return None
         return self._watch
+
+    def ai_answers(self, payload: list[dict]) -> None:
+        """Ask the local AI the watch's questions about each item whose title (and department) they concern,
+        and attach the answers (`ai`: check id -> P(yes)). No judge, no watch or no answer: items go as they are,
+        and Elite treats an AI-checked request's match as unchecked (it never claims on its own)."""
+        watch = self._fresh_watch()
+        if self.ai_judge is None or watch is None or not watch.get("aiChecks"):
+            return
+        categories = watch["categoryMap"]
+        for item in payload:
+            tokens = _tokens(item["title"])
+            category = categories.get(item.get("category"), "other")
+            questions = {
+                check["id"]: check["question"] for check in watch["aiChecks"]
+                if (not check["categoryIds"] or category in check["categoryIds"])
+                and (not check["words"] or any(_mentions(tokens, word) for word in check["words"]
+                                               if isinstance(word, str)))
+            }
+            if questions:
+                answers = self.ai_judge.judge(item["title"], questions)
+                if answers:
+                    item["ai"] = answers
+
+    def send_discord_requests(self, now: float | None = None) -> bool:
+        """Post members' Discord requests to Elite when they changed (or every 10 minutes)."""
+        if self.discord_requests is None:
+            return False
+        now = time.time() if now is None else now
+        members = self.discord_requests()
+        digest = json.dumps(members, sort_keys=True)
+        if digest == self._discord_digest and now - self._discord_sent_at < DISCORD_REQUESTS_EVERY_SECONDS:
+            return False
+        url = self.url.rsplit("/", 1)[0] + "/discord-requests"
+        request = urllib.request.Request(
+            url, data=json.dumps({"members": members}).encode(), method="POST",
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + self.key})
+        with self.opener(request, timeout=TIMEOUT_SECONDS) as response:
+            stored = json.loads(response.read() or b"{}").get("stored")
+        self._discord_digest, self._discord_sent_at = digest, now
+        self._emit(outcome="discord_requests_sent", members=len(members), stored=stored)
+        return True
 
     def search_queries(self) -> list[str]:
         """Elite requests' searches for the scanner's request lane (empty if the watch is stale)."""
@@ -117,7 +194,11 @@ class EliteSignal:
                 if self._watch_ok is not True:
                     self._watch_ok = True
                     self._emit(outcome="watch_loaded", watches=len(self._watch["watches"]),
-                               searches=len(self._watch["searches"]))
+                               searches=len(self._watch["searches"]), ai_checks=len(self._watch["aiChecks"]))
+                try:
+                    self.send_discord_requests()
+                except Exception as exc:  # older Elite without the endpoint, or offline: retried next round
+                    self._emit(outcome="discord_requests_failed", error_type=type(exc).__name__)
             except Exception as exc:  # Elite down or old version: keep forwarding everything
                 if self._watch_ok is not False:
                     self._watch_ok = False
@@ -207,6 +288,8 @@ class EliteSignal:
                 self._keepalive()
                 continue
             ids = ["ip-" + p["itemId"] for p in payload]
+            with contextlib.suppress(Exception):
+                self.ai_answers(payload)
             for attempt in range(1, ATTEMPTS + 1):
                 started = time.time()
                 try:

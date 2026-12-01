@@ -107,6 +107,9 @@ class RequestRuntime:
                 stop_event=self._stop,
                 event_sink=self.event_sink,
             )
+            from .ai_judge import AiJudge
+
+            worker.ai_judge = AiJudge.from_env(self.event_sink)
             gateway = (self._gateway_factory or RequestGateway)(
                 self.client,
                 self.state,

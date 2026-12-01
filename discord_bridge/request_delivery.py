@@ -50,6 +50,8 @@ def _size_rejected(exc):
 
 
 class RequestWorker:
+    # Optional local AI judge (ai_judge.AiJudge): set by the runtime when AI_JUDGE_URL is configured.
+    ai_judge = None
     """At most one member/product per cycle, with no public fallback.
 
     An optional privacy auditor only warns (audit_guard.py). Live Pro membership
@@ -262,6 +264,20 @@ class RequestWorker:
         self._active_job = fresh
         return fresh
 
+    def _ask_ai(self, job):
+        """Answer the AI questions of this DM's requests (description / only the item) before it is
+        validated, so items the AI says are not what the member described drop out. No judge, or no
+        answer: the DM goes out as before (without the AI-checked line)."""
+        if self.ai_judge is None:
+            return
+        for item_id, title, questions in self.store.ai_pending(job):
+            answers = self.ai_judge.judge(title, questions)
+            if not answers:
+                continue
+            self.store.save_ai(item_id, answers)
+            self._event("ai_checked", item_id=item_id, questions=len(questions),
+                        no=sum(p < 0.5 for p in answers.values()))
+
     def _own_message(self, message):
         author = message.get("author") if isinstance(message, dict) else None
         if not isinstance(author, dict):
@@ -404,6 +420,11 @@ class RequestWorker:
                 self._event("dispatch_skipped", phase=phase, reason="pro_access_lost")
                 result["blocked"] += 1
                 return result
+            phase = "ai"
+            try:
+                self._ask_ai(job)
+            except Exception as exc:  # never blocks a DM
+                self._event("worker_error", phase=phase, **error_fields(exc))
             phase = "validate"
             job = self._still_due(result, job, now=current(), phase=phase)
             if job is None:

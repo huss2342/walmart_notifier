@@ -62,10 +62,24 @@ def _display(value, limit=120):
     return value[:limit] + ("…" if len(value) > limit else "")
 
 
+_DESCRIBE = "Optional AI check: what you want in plain words, e.g. salt and pepper grinder"
+_ITEM_ONLY = "Optional AI check: only the item itself, no parts, cases, covers or refills"
+_AI_ON = "AI-checked: only items the AI says fit your description are sent. "
+_AI_TIP = (
+    "Keywords may also match accessories: add describe or item_only "
+    "(/request edit) and AI skips the ones that don't fit. "
+)
+
+
 def _request_label(row, limit=120):
     value = row.get("min_value_cents")
     minimum = f" (${value // 100:,}.{value % 100:02d}+)" if value is not None else ""
-    return _display(row["query"], limit) + minimum
+    ai = ""
+    if row.get("description"):
+        ai = " · AI: " + _display(row["description"], 40) + (", item only" if row.get("item_only") else "")
+    elif row.get("item_only"):
+        ai = " · AI: item only"
+    return _display(row["query"], limit) + minimum + ai
 
 
 # One /request listed page: an embed description, well inside Discord's limit.
@@ -407,13 +421,14 @@ class RequestCommands:
                 return "blocked"
             raise
 
-    async def add(self, interaction, item, min_value=None):
+    async def add(self, interaction, item, min_value=None, describe=None, item_only=None):
         async def action(user):
             await self._change(self.store.validate_add, user, item, min_value=min_value)
             status = await asyncio.to_thread(self.store.dm_status, user)
             if status == "needs_test":
                 status = await asyncio.to_thread(self._test_delivery, user)
-            rows = await self._change(self.store.add_many, user, item, min_value=min_value)
+            rows = await self._change(self.store.add_many, user, item, min_value=min_value,
+                                      description=describe, item_only=bool(item_only))
             reused = sum(row.get("already_saved") is True for row in rows)
             added = len(rows) - reused
             labels = ", ".join(f"`{_request_label(row, 70)}`" for row in rows)
@@ -435,8 +450,8 @@ class RequestCommands:
                     f"{accepted}: {labels}. "
                     "I'll DM you when a matching item is detected. "
                     "Requests stay active until deleted; each product alerts once. "
-                    "Keywords may also match accessories. "
-                    "Use /request list to manage your requests.",
+                    + (_AI_ON if (describe or item_only) else _AI_TIP)
+                    + "Use /request list to manage your requests.",
                 )
 
         await self._execute(interaction, action)
@@ -553,9 +568,11 @@ class RequestCommands:
 
         await self._execute(interaction, action)
 
-    async def edit(self, interaction, request, item, min_value=None, *, expected=None):
+    async def edit(self, interaction, request, item, min_value=None, *, expected=None,
+                   describe=None, item_only=None):
         async def action(user):
-            row = await self._change(self.store.edit, user, request, item, min_value=min_value)
+            row = await self._change(self.store.edit, user, request, item, min_value=min_value,
+                                     description=describe, item_only=item_only)
             await self._send(
                 interaction,
                 f"Request updated: `{_request_label(row)}`. "
@@ -811,9 +828,13 @@ def build_request_command_group(handler):
     @app.describe(
         item="Item keywords (commas for bulk), Walmart URL, or item ID; optional $100+ suffix",
         min_value="Optional minimum item value in USD, e.g. 100 for $100+",
+        describe=_DESCRIBE,
+        item_only=_ITEM_ONLY,
     )
-    async def add(interaction, item: item_query, min_value: minimum_value = None):
-        await handler.add(interaction, item, min_value=min_value)
+    async def add(interaction, item: item_query, min_value: minimum_value = None,
+                  describe: app.Range[str, 1, 120] | None = None, item_only: bool | None = None):
+        await handler.add(interaction, item, min_value=min_value, describe=describe,
+                          item_only=item_only)
 
     @group.command(name="list", description="View your requests and private Edit/Delete controls")
     async def list_requests(interaction):
@@ -840,9 +861,13 @@ def build_request_command_group(handler):
         request="Choose one of your own requests",
         item="Item keywords, Walmart product URL, or exact item ID",
         min_value="Minimum item value in USD; omit to keep the current minimum, or 0 to clear it",
+        describe=_DESCRIBE + "; type clear to remove",
+        item_only=_ITEM_ONLY,
     )
-    async def edit(interaction, request: str, item: item_query, min_value: minimum_value = None):
-        await handler.edit(interaction, request, item, min_value=min_value)
+    async def edit(interaction, request: str, item: item_query, min_value: minimum_value = None,
+                   describe: app.Range[str, 1, 120] | None = None, item_only: bool | None = None):
+        await handler.edit(interaction, request, item, min_value=min_value, describe=describe,
+                           item_only=item_only)
 
     @group.command(
         name="delete",
@@ -930,6 +955,19 @@ def request_command_definition():
             "max_value": 100_000_000,
         }
 
+    def describe(*, editing=False):
+        return {
+            "type": 3,
+            "name": "describe",
+            "description": _DESCRIBE + ("; type clear to remove" if editing else ""),
+            "required": False,
+            "min_length": 1,
+            "max_length": 120,
+        }
+
+    def item_only():
+        return {"type": 5, "name": "item_only", "description": _ITEM_ONLY, "required": False}
+
     def request(*, many=False):
         return {
             "type": 3,
@@ -957,7 +995,7 @@ def request_command_definition():
                 "type": 1,
                 "name": "add",
                 "description": "Request one or more items and receive private matching DMs",
-                "options": [item(bulk=True), minimum()],
+                "options": [item(bulk=True), minimum(), describe(), item_only()],
             },
             {
                 "type": 1,
@@ -994,7 +1032,8 @@ def request_command_definition():
                 "type": 1,
                 "name": "edit",
                 "description": "Change one of your own item requests",
-                "options": [request(), item(), minimum(editing=True)],
+                "options": [request(), item(), minimum(editing=True), describe(editing=True),
+                            item_only()],
             },
             {
                 "type": 1,

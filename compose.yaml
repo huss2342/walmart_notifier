@@ -24,6 +24,8 @@ services:
       # first start; the old files stay there as a backup).
       DISCORD_BILLING_DB_DIR: /app/db
       DISCORD_PRIVATE_DIR: /app/data/discord_bridge
+      # Local AI judge for request descriptions (compose service "ollama"); unset to turn the AI check off.
+      AI_JUDGE_URL: http://ollama:11434
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
@@ -67,5 +69,28 @@ services:
       start_period: 5s
       start_interval: 2s
 
+  # Optional AI check for requests ("describe it" / "only the item itself"): a small open model
+  # (qwen3:4b) on the GPU via Ollama. The notifier reaches it at http://ollama:11434; nothing is published.
+  # First start: docker exec reviewer-ai-judge ollama pull qwen3:4b
+  ollama:
+    container_name: reviewer-ai-judge
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - type: volume
+        source: ollama-models
+        target: /root/.ollama
+    gpus: all
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   discord-db:
+  ollama-models:

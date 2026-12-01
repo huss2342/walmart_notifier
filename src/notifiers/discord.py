@@ -217,6 +217,12 @@ class DiscordNotifier:
             self.elite_signal = self._optional(
                 "elite-signal", lambda: EliteSignal.from_env(self.monitor.emit)
             )
+        if self.elite_signal is not None and live and requests_enabled:
+            # Members' Discord /request watches, for "Import from Discord" in the Elite app.
+            from discord_bridge.request_store import request_snapshot
+
+            queue_path = self.store.path
+            self.elite_signal.discord_requests = lambda: request_snapshot(queue_path)
         self._api_events = None
         if live and isinstance(self.client, DiscordClient):
             # Every Discord REST call is logged (delivery.jsonl, event

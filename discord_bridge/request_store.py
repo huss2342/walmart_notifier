@@ -19,6 +19,9 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .ai_judge import THRESHOLD as AI_THRESHOLD
+from .ai_judge import check_id
+from .ai_judge import question as ai_question
 from .monitoring import emit_event
 from .request_render import pack_catchup
 
@@ -266,6 +269,16 @@ def initialize_requests(db):
         # Existing watches stay unfiltered; upgrades share the caller's intake
         # transaction and never manufacture historical notifications.
         db.execute("ALTER TABLE personal_requests ADD COLUMN min_value_cents INTEGER")
+    if "description" not in columns:
+        # Optional AI check (ai_judge.py): plain words of what the member wants, and/or
+        # only the item itself (no parts, cases, covers...). Only a yes is sent.
+        db.execute("ALTER TABLE personal_requests ADD COLUMN description TEXT")
+        db.execute("ALTER TABLE personal_requests ADD COLUMN item_only INTEGER NOT NULL DEFAULT 0")
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS personal_request_ai (
+        item_id TEXT NOT NULL,check_id TEXT NOT NULL,p REAL NOT NULL,created REAL NOT NULL,
+        PRIMARY KEY(item_id,check_id))"""
+    )
     indexed = db.execute(
         "SELECT value FROM personal_request_settings WHERE key='matching_index_version'"
     ).fetchone()
@@ -279,6 +292,46 @@ def initialize_requests(db):
             json_each(CASE WHEN r.kind='keywords' THEN r.matcher ELSE '[]' END) token"""
         )
         db.execute("INSERT INTO personal_request_settings VALUES ('matching_index_version','1')")
+
+
+def _description(value):
+    """A request's optional AI description: up to 120 characters of plain words, or None."""
+    text = " ".join(str(value or "").split())
+    if text.casefold() in {"", "clear", "none", "-"}:
+        return None
+    if len(text) > 120:
+        raise ValueError("Keep the description under 120 characters.")
+    return text
+
+
+def request_snapshot(path):
+    """Every member's keyword requests, for "Import from Discord" in the Elite app:
+    {discord_id: [{id, query, minValueCents, description, itemOnly}]}."""
+    db = sqlite3.connect(path, timeout=10)
+    try:
+        rows = db.execute(
+            "SELECT id,user_id,query,min_value_cents,description,item_only FROM personal_requests "
+            "WHERE kind='keywords' ORDER BY user_id,id"
+        ).fetchall()
+    finally:
+        db.close()
+    members = {}
+    for request_id, user_id, query, minimum, description, item_only in rows:
+        members.setdefault(user_id, [])
+        if len(members[user_id]) < 100:
+            members[user_id].append({
+                "id": str(request_id), "query": query[:200], "minValueCents": minimum,
+                "description": description, "itemOnly": bool(item_only),
+            })
+    return members
+
+
+def _ai_question(request):
+    """The AI yes/no question for a keyword request with a description or "only the item", or None."""
+    if request.get("kind") != "keywords":
+        return None
+    return ai_question(request.get("description"), bool(request.get("item_only")),
+                       " ".join(_words(request["query"])))
 
 
 def _stem(word):
@@ -685,8 +738,10 @@ class RequestStore:
                 minimum_specified=specified,
             )
 
-    def _add(self, user_id, query_text, *, min_value=None, now=None, bulk):
+    def _add(self, user_id, query_text, *, min_value=None, now=None, bulk,
+             description=None, item_only=False):
         user_id, now = _user(user_id), _now(now)
+        description = _description(description)
         queries, minimum, specified = _parse_input(query_text, min_value, bulk=bulk)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -710,9 +765,9 @@ class RequestStore:
                     continue
                 cursor = db.execute(
                     """INSERT INTO personal_requests
-                    (user_id,query,kind,matcher,created,updated,min_value_cents)
-                    VALUES (?,?,?,?,?,?,?)""",
-                    (user_id, query, kind, matcher, now, now, minimum),
+                    (user_id,query,kind,matcher,created,updated,min_value_cents,description,item_only)
+                    VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (user_id, query, kind, matcher, now, now, minimum, description, int(bool(item_only))),
                 )
                 rows.append(self._request(db, user_id, cursor.lastrowid))
         for row in rows:
@@ -720,17 +775,21 @@ class RequestStore:
                 self._changed("add", user_id, row)
         return rows
 
-    def add(self, user_id, query, *, min_value=None, now=None):
-        return self._add(user_id, query, min_value=min_value, now=now, bulk=False)[0]
+    def add(self, user_id, query, *, min_value=None, now=None, description=None, item_only=False):
+        return self._add(user_id, query, min_value=min_value, now=now, bulk=False,
+                         description=description, item_only=item_only)[0]
 
-    def add_many(self, user_id, query_text, *, min_value=None, now=None):
-        return self._add(user_id, query_text, min_value=min_value, now=now, bulk=True)
+    def add_many(self, user_id, query_text, *, min_value=None, now=None, description=None,
+                 item_only=False):
+        return self._add(user_id, query_text, min_value=min_value, now=now, bulk=True,
+                         description=description, item_only=item_only)
 
     @staticmethod
     def _request(db, user_id, request_id):
         row = _one(
             db,
-            "SELECT id,query,kind,revision,created,updated,min_value_cents FROM personal_requests "
+            "SELECT id,query,kind,revision,created,updated,min_value_cents,description,item_only "
+            "FROM personal_requests "
             "WHERE user_id=? AND id=?",
             (user_id, request_id),
         )
@@ -764,7 +823,9 @@ class RequestStore:
             ).fetchall()
             return [self._request(db, user_id, row[0]) for row in ids]
 
-    def edit(self, user_id, request_id, query, *, min_value=None, now=None):
+    def edit(self, user_id, request_id, query, *, min_value=None, now=None, description=None,
+             item_only=None):
+        """description/item_only: None keeps the current value; "" (or "clear") removes the description."""
         user_id, request_id, now = _user(user_id), _request_id(request_id), _now(now)
         queries, minimum, specified = _parse_input(query, min_value, bulk=False)
         query, kind, matcher = queries[0]
@@ -773,6 +834,9 @@ class RequestStore:
             previous = self._request(db, user_id, request_id)
             if not specified:
                 minimum = previous["min_value_cents"]
+            described = (previous.get("description") if description is None
+                         else _description(description))
+            only = bool(previous.get("item_only")) if item_only is None else bool(item_only)
             if db.execute(
                 "SELECT 1 FROM personal_requests "
                 "WHERE user_id=? AND kind=? AND matcher=? AND id!=?",
@@ -781,9 +845,9 @@ class RequestStore:
                 raise ValueError("You already have this request. Use /request list to manage it.")
             db.execute(
                 """UPDATE personal_requests SET query=?,kind=?,matcher=?,min_value_cents=?,
-                revision=revision+1,updated=?
+                description=?,item_only=?,revision=revision+1,updated=?
                 WHERE user_id=? AND id=?""",
-                (query, kind, matcher, minimum, now, user_id, request_id),
+                (query, kind, matcher, minimum, described, int(only), now, user_id, request_id),
             )
             db.execute("DELETE FROM personal_request_matches WHERE request_id=?", (request_id,))
             self._cancel_orphans(db)
@@ -911,12 +975,28 @@ class RequestStore:
             request for request in requests
             if _matches(request, item, terms=terms, via=request["via"])
         ]
+        checked = []
+        if any(_ai_question(request) for request in matches):
+            answers = dict(db.execute(
+                "SELECT check_id,p FROM personal_request_ai WHERE item_id=?", (row["item_id"],)
+            ).fetchall())
+            kept = []
+            for request in matches:
+                question = _ai_question(request)
+                p = answers.get(check_id(question)) if question else None
+                if p is not None and p < AI_THRESHOLD:
+                    continue  # The AI said this is not what the member described.
+                if p is not None:
+                    checked.append(request.get("description") or request["query"])
+                kept.append(request)
+            matches = kept
         if not matches:
             return None
         return {
             **row,
             "catchup": _catchup(row.get("catchup")),
             "item": item,
+            "ai_checked": checked,
             "queries": [request["query"] for request in matches],
             "search_queries": [request["query"] for request in matches
                                if request["via"] == "search"],
@@ -1123,6 +1203,39 @@ class RequestStore:
     @staticmethod
     def _bundle_ids(job):
         return [job["id"], *(member["id"] for member in job.get("bundle") or ())]
+
+    def ai_pending(self, job):
+        """[(item_id, title, {check id: question})] the AI still has to answer for this DM's items."""
+        pending = []
+        with self._db() as db:
+            for member in [job, *(job.get("bundle") or ())]:
+                item = member.get("item") or {}
+                rows = _all(
+                    db,
+                    """SELECT r.* FROM personal_request_matches m
+                    JOIN personal_requests r ON r.id=m.request_id
+                    WHERE m.alert_id=? AND m.revision=r.revision""",
+                    (member["id"],),
+                )
+                questions = {check_id(q): q for q in map(_ai_question, rows) if q}
+                if not questions or not isinstance(item.get("title"), str):
+                    continue
+                known = {row[0] for row in db.execute(
+                    "SELECT check_id FROM personal_request_ai WHERE item_id=?", (member["item_id"],)
+                )}
+                missing = {key: q for key, q in questions.items() if key not in known}
+                if missing:
+                    pending.append((member["item_id"], item["title"], missing))
+        return pending
+
+    def save_ai(self, item_id, answers, *, now=None):
+        now = _now(now)
+        with self._db() as db:
+            db.executemany(
+                "INSERT OR REPLACE INTO personal_request_ai VALUES (?,?,?,?)",
+                [(item_id, key, float(p), now) for key, p in answers.items()],
+            )
+            db.execute("DELETE FROM personal_request_ai WHERE created<?", (now - 14 * 86400,))
 
     def validate(self, job, *, now=None):
         now = _now(now)

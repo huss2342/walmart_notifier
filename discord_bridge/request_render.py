@@ -72,6 +72,7 @@ def render_bundle_message(jobs, *, part=None, parts=None, shown=None, total=None
             f"**{rank}.** [{plain(item['title'], TITLE_CHARS)}]({item['review_url']})"
             f" · {money(item.get('value_cents'))}\n"
             f"Matched: {plain(', '.join(job['queries']), MATCHED_CHARS)}"
+            + (" · ✓ AI-checked" if job.get("ai_checked") else "")
         )
     return {
         "content": content,
@@ -123,6 +124,12 @@ def render_request_message(job):
         if len(found) > SINGLE_MATCHED_CHARS:
             found = found[: SINGLE_MATCHED_CHARS - 1] + "…"
         lines.append("Found in Walmart's search results for: " + found)
+    checked = job.get("ai_checked") or []
+    if checked:
+        described = ", ".join(text.replace("@", "@​") for text in checked)
+        if len(described) > SINGLE_MATCHED_CHARS:
+            described = described[: SINGLE_MATCHED_CHARS - 1] + "…"
+        lines.append(f"✓ AI-checked: {described}")
     if item.get("value_cents") is None:
         lines.append("Value: not shown on the listing, so check it before claiming.")
     lines.append(f"Observed: <t:{int(job['observed'])}:R>")
