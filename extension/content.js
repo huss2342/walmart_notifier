@@ -504,6 +504,11 @@ function sweepingNow() {
 // the page's embedded data with an ordinary same-origin request (no render, no
 // scroll). Only fields the card reader also uses.
 const FAST_READ_BLOCK_RE = /px-captcha|robot or human|press\s*&(?:amp;)?\s*hold|access denied/i;
+// A read still unanswered after this is abandoned (reason 'timeout', never retried
+// in another tab), so one slow answer cannot hold the scheduler's only request
+// slot. Nov 30 12:30-15:10 answers took up to 134 s and reads fell to ~15 a
+// minute; reads over 10 s are 0.04% normally (data/opt-20261126, coverage run 3).
+const FAST_READ_TIMEOUT_MS = 10_000;
 
 function fastReadUrl(raw) {
   try {
@@ -656,15 +661,25 @@ function snapshotRow(product, position) {
 async function fastRead(raw) {
   const url = fastReadUrl(raw);
   if (!url) return { ok: false, reason: 'scope' };
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), FAST_READ_TIMEOUT_MS) : null;
+  const failed = () => ({ ok: false, reason: controller?.signal.aborted ? 'timeout' : 'network' });
   let response;
+  let html;
   try {
-    response = await fetch(url.toString(), { credentials: 'include', cache: 'no-store' });
-  } catch { return { ok: false, reason: 'network' }; }
+    try {
+      response = await fetch(url.toString(), { credentials: 'include', cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}) });
+    } catch { return failed(); }
+    const status = response.status;
+    const finalPath = (() => { try { return new URL(response.url).pathname; } catch { return ''; } })();
+    if ([403, 412, 429].includes(status) || /^\/blocked/.test(finalPath)) return { ok: false, blocked: true, status };
+    if (finalPath !== '/reviews/claim-product' || status !== 200) return { ok: false, status };
+    try { html = await response.text(); } catch { return failed(); }
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
   const status = response.status;
-  const finalPath = (() => { try { return new URL(response.url).pathname; } catch { return ''; } })();
-  if ([403, 412, 429].includes(status) || /^\/blocked/.test(finalPath)) return { ok: false, blocked: true, status };
-  if (finalPath !== '/reviews/claim-product' || status !== 200) return { ok: false, status };
-  const html = await response.text();
   const match = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
   if (!match) return FAST_READ_BLOCK_RE.test(html) ? { ok: false, blocked: true, status } : { ok: false, status };
   let page;

@@ -2,6 +2,39 @@
 
 Updated November 12, 2026 (America/Chicago).
 
+## Coverage loop run 3 (December 2; extension 2.32.11 reload pending, no backend change)
+
+First measurement of 2.32.10 (reload Nov 30 10:24:45 CST, Chrome last_update_time,
+unchanged since): 47.6 h, Nov 30 10:25 - Dec 2 10:00
+(data/opt-20261126/remeasure-20261202-1000.txt). **54 of 63 new $80+ items
+surely on time, 85.7%.** No alert-server outage in the window (longest gap
+between reads 122 s), so the figure is the same with and without outages.
+One slow stretch, Nov 30 12:30-15:10: Walmart answers took p50 1.9 s, p99 27 s,
+max 134 s (normally 1.1 / 2.8 / ~8 s) and fast reads fell to ~15 a minute; local
+upload lag was unchanged, so the alert server was not the cause. Without its one
+late item: 54/62, 87.1%. 2.32.10's edge pages: min79 lists had 1 late item
+(that stretch, p5 308 s) vs 2 at ~182 s in run 1.
+Late 9: member searches 5 ('sofa' 1802 s on its 30-min empty check, the seed
+had left the hot set; 'power wheel' 1078 s, hot 48 s later; 'tablet' 800 s,
+the hot 'tablet' search read every ~50 s did not show it for 6.7 min; 'music'
+538 s and 'tool' 444 s, price_high p1/p2 showed them 1 s and 134 s later);
+requests tab 2 (q=kitchen page 10, 5463 s, the same never-listed item as run 2;
+q=kitchen page 2, 3836 s, new80 p1 29 s later); min79 p5 1 (above); hot
+'furniture' 1 (61.5 s, 1.5 s over). Lists missed them (never listed, or listed
+seconds to 18 min after the search); 98% still needs faster member searches,
+which the ~48 reads/min budget cannot buy (Nov 26 sim up18: ~54 reads/min,
+18 hot searches, member searches 5.7 min p50 vs 8.7 today; owner's call).
+Change (no extra load): a direct read Walmart has not answered in 10 s is
+abandoned (content.js `FAST_READ_TIMEOUT_MS`, reason 'timeout', logged as an
+`error` read of ~10 s; never retried in another tab, unlike 'network'). In the
+slow stretch reads over 10 s held the only request slot for 1525 s of 7363 s
+busy (~+20% reads there); normally they are 0.04% of reads. The request token
+bucket (48/min) is unchanged, so the load cannot rise above the budget.
+Owner must reload the extension. Rollback: revert this commit.
+Next run: `python data/opt-20261126/remeasure.py --since "<2.32.11 reload>"`
+(read Chrome's last_update_time; 2.32.11 has no new schedule to detect it by,
+but `error` reads of 10.0-10.1 s show it is running).
+
 ## Discord-only trial retired (November 30; live)
 
 Owner asked to remove the old complimentary Discord trial (not the Whop 3-day

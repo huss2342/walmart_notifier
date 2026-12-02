@@ -25,7 +25,7 @@ function page({ sort = 'new', pageNumber = 1, items = [] } = {}) {
   return `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(data)}</script></html>`;
 }
 
-function reader(respond) {
+function reader(respond, globals = {}) {
   const context = vm.createContext({
     document: { body: { innerText: '' }, addEventListener() {}, querySelectorAll: () => [], querySelector: () => null },
     chrome: { storage: { local: { async get() { return {}; } } }, runtime: {
@@ -35,7 +35,7 @@ function reader(respond) {
       href: 'https://www.walmart.com/reviews/claim-product' },
     window: {}, URL, URLSearchParams, MutationObserver: class { observe() {} disconnect() {} },
     setTimeout() {}, clearTimeout() {}, setInterval() {}, console,
-    fetch: async url => respond(url)
+    fetch: async (url, init) => respond(url, init), ...globals
   });
   vm.runInContext(contentSources, context);
   const run = name => url => vm.runInContext(`${name}(${JSON.stringify(url)})`, context)
@@ -95,6 +95,27 @@ test('the $80+ list read must be exactly sort=price_high with min_price=79, as W
     `${HOME}?q=sofa&queryNups=sofa&sort=new&min_price=79`]) {
     assert.equal((await fastRead(url)).reason, 'scope', url);
   }
+});
+
+test('a fast read Walmart does not answer within 10 s is abandoned as a timeout, not retried', async () => {
+  const timers = [];
+  const pending = (_url, init) => new Promise((_resolve, reject) =>
+    init.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  const fastRead = reader(pending, {
+    AbortController, setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; } });
+  const result = fastRead('https://www.walmart.com/reviews/claim-product?sort=new');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(timers.map(timer => timer.ms), [10_000]);
+  timers[0].fn();
+  assert.deepEqual(await result, { ok: false, reason: 'timeout' }, "'network' would send the read to another tab");
+
+  const answered = reader((_url, init) => {
+    assert.ok(init.signal, 'every fast read carries the abort signal');
+    return ok(page({ items: [product(21155107170)] }));
+  }, { AbortController, setTimeout: () => 1 });
+  assert.equal((await answered('https://www.walmart.com/reviews/claim-product?sort=new')).ok, true);
+  const offline = reader(() => { throw new TypeError('Failed to fetch'); }, { AbortController, setTimeout: () => 1 });
+  assert.equal((await offline('https://www.walmart.com/reviews/claim-product?sort=new')).reason, 'network');
 });
 
 test('fast read maps free catalogue products exactly like card items', async () => {
