@@ -30,7 +30,7 @@ _MAX_PAGES = 100
 _PAGE_SIZE = 100
 _ID = re.compile(r"[A-Za-z0-9]{6,80}\Z")
 _PATH = re.compile(
-    r"/(?:memberships|payments|promo_codes|checkout_configurations)(?:/[A-Za-z0-9_]+)?(?:/apply_promo_code)?\Z"
+    r"/(?:memberships|payments|promo_codes|checkout_configurations)(?:/[A-Za-z0-9_]+)?(?:/apply_promo_code|/cancel)?\Z"
 )
 _PROVIDER_CODES = frozenset(
     {
@@ -599,6 +599,19 @@ class WhopClient:
                 and (type(row.get("stock")) is not int or row["stock"] != 1)
             )
         ):
+            _invalid(True)
+        return row
+
+    def cancel_membership(self, membership_id, *, reason, idempotency_key):
+        """Cancel a membership now (not at period end): a trial is never charged."""
+        _id(membership_id, "mem_")
+        _intent(idempotency_key)
+        row = self._membership(
+            self._request("POST", f"/memberships/{membership_id}/cancel",
+                          {"cancel_at_period_end": False, "reason": str(reason)[:200]},
+                          idempotency_key=idempotency_key),
+            ambiguous=True, any_plan=True)
+        if row["id"] != membership_id:
             _invalid(True)
         return row
 

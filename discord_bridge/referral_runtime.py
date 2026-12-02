@@ -175,6 +175,13 @@ class ReferralRuntime:
                 no_trial_plans=no_trial,
                 sold_out_file=path.parent / "founding-sold-out",
             )
+            from .self_referral import SelfReferralGuard
+
+            self.pro.guard = SelfReferralGuard(
+                provider, store, self.pro.store, discord_client,
+                where=f"<#{welcome}>" if welcome else "in the server",
+                event_sink=event_sink,
+            )
             pro_handler = ProCheckoutHandler(state, self.pro, clicks=clicks)
             redeem_handler = RedeemHandler(state, self.pro, clicks=clicks)
             account_handler = AccountHandler(state, self.pro, clicks=clicks)

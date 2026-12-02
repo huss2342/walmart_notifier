@@ -133,8 +133,21 @@ class ProAccessStore:
                     granted REAL NOT NULL, active INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS pro_meta(
                     key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS pro_voided(
+                    membership_id TEXT PRIMARY KEY, discord_id TEXT NOT NULL,
+                    state TEXT NOT NULL, created REAL NOT NULL);
                 """
             )
+
+    def voided(self):
+        """{membership_id: state} for memberships bought with the buyer's own code."""
+        with self._db() as db:
+            return dict(db.execute("SELECT membership_id, state FROM pro_voided"))
+
+    def set_voided(self, membership_id, discord_id, state, now):
+        with self._db() as db:
+            db.execute("INSERT OR REPLACE INTO pro_voided VALUES(?,?,?,?)",
+                       (membership_id, discord_id, state, now))
 
     def flag(self, key):
         with self._db() as db:
@@ -223,6 +236,9 @@ class ProAccessService:
         # Called with the Discord ID right after a purchase grants Pro (restores
         # paused saved requests at once instead of on the next minute's sweep).
         self.on_grant = None
+        # SelfReferralGuard (set by the runtime): drops memberships bought with
+        # the buyer's own referral code before any Pro grant.
+        self.guard = None
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread = None
@@ -259,6 +275,10 @@ class ProAccessService:
             self._mark_sold_out(now)
         return used
 
+    def cancelled_ids(self):
+        """Memberships the bot cancelled (own referral code): they never count."""
+        return {m for m, state in self.store.voided().items() if state == "cancelled"}
+
     def _paid_ids(self, rows):
         """Paid-before memberships; fetched only when a past_due row needs it."""
         if not any(r.get("status") == "past_due" for r in rows):
@@ -288,6 +308,8 @@ class ProAccessService:
         seen = {r["id"] for r in mine}
         mine += [r for r in self.provider.list_memberships(discord_id=discord_id, any_plan=True)
                  if r["id"] not in seen]
+        cancelled = self.cancelled_ids()
+        mine = [r for r in mine if r["id"] not in cancelled]
         paid_ids = self._paid_ids(mine)
         if any(entitled(r, paid_ids) for r in mine):
             return {"ready": True, "active": True}
@@ -355,6 +377,8 @@ class ProAccessService:
 
     def poll(self):
         rows = self.provider.list_memberships()
+        if self.guard is not None:
+            rows = self.guard.screen(rows)
         paid_ids = self._paid_ids(rows)
         wanted, paying = {}, set()
         for row in rows:
@@ -397,7 +421,9 @@ class ProAccessService:
                 break
             try:
                 # Keep the role if Whop itself links an active membership to them.
-                linked = self.provider.list_memberships(discord_id=discord_id)
+                cancelled = self.cancelled_ids()
+                linked = [r for r in self.provider.list_memberships(discord_id=discord_id)
+                          if r["id"] not in cancelled]
                 if any(entitled(r, paid_ids | self._paid_ids(linked)) for r in linked):
                     self.store.set_grant(discord_id, granted[discord_id], False, now)
                     continue

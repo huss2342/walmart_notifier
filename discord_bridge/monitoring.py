@@ -61,6 +61,8 @@ _EVENTS = {
     "pro_nudge_scan",
     "pro_nudge_error",
     "owner_dm_forwarded",
+    "self_referral_detected",
+    "self_referral_error",
     "discord_api",
     "elite_signal",
     # Local AI judge (ai_judge.py): warm-up and per-title answers, counts only.
@@ -198,7 +200,7 @@ _ENUMS = {
     "outcome": {"not_submitted", "rejected", "accepted", "unknown", "watch_loaded",
                 "watch_unavailable", "discord_requests_sent", "discord_requests_failed",
                 "answered", "unavailable", "warmed_up", "warm_up_failed", "probe_failed",
-                "recovered"},
+                "recovered", "cancelled", "paid"},
     "rate_limit_source": {source.value for source in RateLimitSource},
     "reward_state": {"pending", "applying", "applied", "used", "void", "exception"},
     "provider_error": {"invalid_response", "closed", "operation_timeout", "network_failure",
@@ -613,6 +615,7 @@ class DeliveryMonitor:
             level = logging.INFO
             if event in {"worker_error", "dispatch_failed", "privacy_blocked", "welcome_error",
                          "referral_error", "pro_access_error", "free_role_error", "pro_nudge_error",
+                         "self_referral_error",
                          "delivery_stalled", "component_failed"}:
                 level = logging.ERROR
             elif event in {"dispatch_retry", "dispatch_throttled", "audit_throttled",

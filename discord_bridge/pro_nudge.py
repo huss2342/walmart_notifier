@@ -157,6 +157,11 @@ class ProNudgeWorker:
                 return rows
             after = page[-1]["user"]["id"]
 
+    def _cancelled(self):
+        """Memberships the bot cancelled for using the buyer's own referral code."""
+        ids = getattr(self.pro, "cancelled_ids", None)
+        return ids() if ids else set()
+
     def owner_id(self):
         if self._owner is None:
             self._owner = str(self.discord.request("GET", f"/guilds/{self.guild}")["owner_id"])
@@ -186,9 +191,10 @@ class ProNudgeWorker:
         history, skipped, owner = self.store.history(), self.store.skipped(), self.owner_id()
         trial_sent = self.store.sent_times("trial")
         by_member = {}
+        cancelled = self._cancelled()
         for row in self.provider.list_memberships(any_plan=True):
             member = _discord_of(row)
-            if member:
+            if member and row["id"] not in cancelled:
                 by_member.setdefault(member, []).append(row)
         due = []
         for member in self._members():
@@ -275,6 +281,8 @@ class ProNudgeWorker:
         seen = {r["id"] for r in rows}
         rows += [r for r in self.provider.list_memberships(any_plan=True)
                  if _discord_of(r) == uid and r["id"] not in seen]
+        cancelled = self._cancelled()
+        rows = [r for r in rows if r["id"] not in cancelled]
         if any(entitled(r, self.pro._paid_ids(rows)) for r in rows):
             return None, "has_pro"
         done = self.store.history().get(uid, {})

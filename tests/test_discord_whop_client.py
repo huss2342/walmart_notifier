@@ -685,3 +685,14 @@ def test_closed_client_refuses_future_calls_without_starting_connections():
                 future.result(timeout=3)
             assert closed.value.code == "closed" and closed.value.ambiguous is False
     assert fake.hosts == [] and fake.calls == []
+
+
+def test_cancel_membership_cancels_now_with_a_stable_idempotency_key():
+    cancelled = membership(status="canceled")
+    c, fake = client(Response(cancelled))
+    assert c.cancel_membership(MEMBERSHIP, reason="own code",
+                               idempotency_key="self-referral:x") == cancelled
+    method, path, body, headers = fake.calls[-1]
+    assert (method, path) == ("POST", f"/api/v1/memberships/{MEMBERSHIP}/cancel")
+    assert json.loads(body) == {"cancel_at_period_end": False, "reason": "own code"}
+    assert headers["Idempotency-Key"] == "self-referral:x"
