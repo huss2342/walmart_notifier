@@ -696,3 +696,11 @@ def test_cancel_membership_cancels_now_with_a_stable_idempotency_key():
     assert (method, path) == ("POST", f"/api/v1/memberships/{MEMBERSHIP}/cancel")
     assert json.loads(body) == {"cancel_at_period_end": False, "reason": "own code"}
     assert headers["Idempotency-Key"] == "self-referral:x"
+
+
+def test_refund_payment_posts_once_with_a_stable_idempotency_key():
+    c, fake = client(Response(payment(status="refunded")))
+    c.refund_payment("pay_Example123456", idempotency_key="self-referral-refund:x")
+    method, path, body, headers = fake.calls[-1]
+    assert (method, path) == ("POST", "/api/v1/payments/pay_Example123456/refund")
+    assert headers["Idempotency-Key"] == "self-referral-refund:x"

@@ -3,7 +3,7 @@
 from discord_bridge.self_referral import SelfReferralGuard
 
 from test_discord_pro_access import (
-    FOUND, OTHER, USER, Discord, Whop, member, service,
+    FOUND, OTHER, USER, Discord, Whop, member, paid, service,
 )
 
 PROMO, OTHER_PROMO = "promo_mine01", "promo_other1"
@@ -25,7 +25,11 @@ class Referrals:
 class CancellingWhop(Whop):
     def __init__(self, rows, fail=False):
         super().__init__(rows)
-        self.cancelled, self.fail = [], fail
+        self.cancelled, self.fail, self.refunded = [], fail, []
+
+    def refund_payment(self, payment_id, *, idempotency_key):
+        self.refunded.append((payment_id, idempotency_key))
+        return {"id": payment_id}
 
     def cancel_membership(self, membership_id, *, reason, idempotency_key):
         if self.fail:
@@ -97,11 +101,23 @@ def test_earlier_paid_referral_also_counts(tmp_path):
     assert whop.cancelled == []
 
 
-def test_already_paid_membership_is_only_reported(tmp_path):
+def test_paid_own_code_membership_is_refunded_cancelled_and_never_gets_pro(tmp_path):
     svc, whop, discord = setup(tmp_path, [coded("mem_self", PROMO, status="active")])
+    whop.payments = [paid("mem_self", amount="10.50"), paid("mem_self", amount="0.00") | {"id": "pay_zero"},
+                     paid("mem_other")]
     svc.poll()
-    assert whop.cancelled == [] and discord.calls == [("PUT", USER)]
-    assert svc.store.voided() == {"mem_self": "paid"}
+    assert whop.refunded == [("pay_mem_self", "self-referral-refund:pay_mem_self")]
+    assert [m for m, _ in whop.cancelled] == ["mem_self"] and discord.calls == []
+    assert "refunded your payment in full" in discord.dm_texts[0]
+    svc.poll()
+    assert len(whop.refunded) == 1 and len(discord.dms) == 1
+
+
+def test_trial_is_never_refunded(tmp_path):
+    svc, whop, discord = setup(tmp_path, [coded("mem_self", PROMO)])
+    whop.payments = [paid("mem_self", amount="10.50")]
+    svc.poll()
+    assert whop.refunded == [] and "not charged" in discord.dm_texts[0]
 
 
 def test_failed_cancel_withholds_pro_and_retries(tmp_path):

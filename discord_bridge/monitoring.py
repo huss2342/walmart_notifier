@@ -200,7 +200,7 @@ _ENUMS = {
     "outcome": {"not_submitted", "rejected", "accepted", "unknown", "watch_loaded",
                 "watch_unavailable", "discord_requests_sent", "discord_requests_failed",
                 "answered", "unavailable", "warmed_up", "warm_up_failed", "probe_failed",
-                "recovered", "cancelled", "paid"},
+                "recovered", "cancelled", "refunded"},
     "rate_limit_source": {source.value for source in RateLimitSource},
     "reward_state": {"pending", "applying", "applied", "used", "void", "exception"},
     "provider_error": {"invalid_response", "closed", "operation_timeout", "network_failure",

@@ -30,7 +30,7 @@ _MAX_PAGES = 100
 _PAGE_SIZE = 100
 _ID = re.compile(r"[A-Za-z0-9]{6,80}\Z")
 _PATH = re.compile(
-    r"/(?:memberships|payments|promo_codes|checkout_configurations)(?:/[A-Za-z0-9_]+)?(?:/apply_promo_code|/cancel)?\Z"
+    r"/(?:memberships|payments|promo_codes|checkout_configurations)(?:/[A-Za-z0-9_]+)?(?:/apply_promo_code|/cancel|/refund)?\Z"
 )
 _PROVIDER_CODES = frozenset(
     {
@@ -612,6 +612,16 @@ class WhopClient:
                           idempotency_key=idempotency_key),
             ambiguous=True, any_plan=True)
         if row["id"] != membership_id:
+            _invalid(True)
+        return row
+
+    def refund_payment(self, payment_id, *, idempotency_key):
+        """Refund a payment in full."""
+        _id(payment_id, "pay_")
+        _intent(idempotency_key)
+        row = self._request("POST", f"/payments/{payment_id}/refund", {},
+                            idempotency_key=idempotency_key)
+        if not isinstance(row, dict) or row.get("id") != payment_id:
             _invalid(True)
         return row
 
