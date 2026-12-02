@@ -2,8 +2,12 @@
 
 Each Free member gets at most one message of each kind, ever:
 
-* ``trial``: 2 days after joining, if they never had a Whop membership: their
+* ``trial``: 1 day after joining, if they never had a Whop membership: their
   personal 3-day free trial link.
+* ``offer``: 5 days after joining, if the trial DM reached them and they still
+  never started it: the same trial with a personal one-use code for $5 off the
+  first paid month, good for 3 days. New members only (never members who were
+  already in the server when this started).
 * ``winback``: once a trial (or paid month) has ended without an active
   membership: a personal one-use code for $5 off the first paid month.
 
@@ -33,11 +37,15 @@ from .api import DiscordError
 from .monitoring import emit_event, error_fields
 from .pro_access import _discord_of, entitled
 
-NUDGE_AFTER_SECONDS = 2 * 86400
+NUDGE_AFTER_SECONDS = 86400
+OFFER_AFTER_SECONDS = 5 * 86400
+OFFER_GAP_SECONDS = 2 * 86400  # at least this long after the trial DM
+OFFER_DAYS = 3
 SCAN_SECONDS = 600
 MAX_PER_SCAN = 5
 WINBACK_OFF_DOLLARS = 5
 WINBACK_DAYS = 7
+_CODED = {"winback": ("back", WINBACK_DAYS), "offer": ("deal", OFFER_DAYS)}
 HIGH_VALUE_CENTS = 8000
 _ID = re.compile(r"[0-9]{17,20}\Z")
 _DM_CLOSED = 50007  # Cannot send messages to this user
@@ -90,6 +98,12 @@ class NudgeStore:
                 out.setdefault(user, {})[kind] = state
         return out
 
+    def sent_times(self, kind):
+        """{user_id: when} for messages of this kind that were delivered."""
+        with self._db() as db:
+            return dict(db.execute(
+                "SELECT user_id, created FROM nudges WHERE kind=? AND state='sent'", (kind,)))
+
     def skipped(self):
         with self._db() as db:
             return {row[0] for row in db.execute("SELECT user_id FROM skip")}
@@ -98,11 +112,11 @@ class NudgeStore:
         with self._db() as db:
             db.execute("INSERT OR REPLACE INTO skip VALUES (?,?)", (user_id, note))
 
-    def code(self, user_id):
-        """The winback code reserved for this member (made once, reused on retry)."""
+    def code(self, user_id, kind="winback"):
+        """The code reserved for this member (made once, reused on retry)."""
         with self._db() as db:
-            row = db.execute("SELECT code FROM nudges WHERE user_id=? AND kind='winback'",
-                             (user_id,)).fetchone()
+            row = db.execute("SELECT code FROM nudges WHERE user_id=? AND kind=?",
+                             (user_id, kind)).fetchone()
         return row[0] if row else None
 
     def record(self, user_id, kind, state, now, code=None):
@@ -148,12 +162,19 @@ class ProNudgeWorker:
             self._owner = str(self.discord.request("GET", f"/guilds/{self.guild}")["owner_id"])
         return self._owner
 
-    def _kind(self, rows, joined, launch_at, existing_ok):
-        """'trial', 'winback', or None (has Pro, or held for the owner's approval)."""
+    def _kind(self, uid, rows, joined, now, *, launch_at, existing_ok, done, trial_sent):
+        """'trial', 'offer', 'winback', or None (has Pro, nothing due, or held for
+        the owner's approval). ``done``: this member's {kind: state}."""
         if any(entitled(r, self.pro._paid_ids(rows)) for r in rows):
             return None
         if not rows:
-            return "trial" if existing_ok or joined >= launch_at else None
+            if done.get("trial", "code") == "code":
+                return "trial" if existing_ok or joined >= launch_at else None
+            sent = trial_sent.get(uid)
+            if (joined >= launch_at and sent is not None and now - joined >= OFFER_AFTER_SECONDS
+                    and now - sent >= OFFER_GAP_SECONDS):
+                return "offer"
+            return None
         ended = max((_iso(r.get("updated_at")) or 0) for r in rows)
         return "winback" if existing_ok or ended >= launch_at else None
 
@@ -163,6 +184,7 @@ class ProNudgeWorker:
         launch_at = float(self.store.setting("launch_at"))
         existing_ok = self.store.setting("existing_ok") == "1"
         history, skipped, owner = self.store.history(), self.store.skipped(), self.owner_id()
+        trial_sent = self.store.sent_times("trial")
         by_member = {}
         for row in self.provider.list_memberships(any_plan=True):
             member = _discord_of(row)
@@ -177,7 +199,9 @@ class ProNudgeWorker:
                     or set(member.get("roles", ())) & self.excluded or joined is None
                     or now - joined < NUDGE_AFTER_SECONDS):
                 continue
-            kind = self._kind(by_member.get(uid, []), joined, launch_at, existing_ok)
+            kind = self._kind(uid, by_member.get(uid, []), joined, now, launch_at=launch_at,
+                              existing_ok=existing_ok, done=history.get(uid, {}),
+                              trial_sent=trial_sent)
             if kind and history.get(uid, {}).get(kind, "code") == "code":
                 due.append((uid, user.get("global_name") or user.get("username") or "", kind,
                             joined))
@@ -215,6 +239,17 @@ class ProNudgeWorker:
             f"{ONE_TIME}"
         )
 
+    def offer_text(self, view, code):
+        price = "$10 instead of $15" if view.get("founding") else "$25 instead of $30"
+        return (
+            "Hey 👋 Still thinking about Pro? Here's a one-time deal just for you: "
+            f"start your **3 free days** now and your first paid month is **{price}**.\n\n"
+            f"Your code **{code.upper()}** is already filled in (good for {OFFER_DAYS} days): "
+            f"<{view['url']}>\n"
+            "$0 today. Cancel before day 3 and you pay nothing.\n\n"
+            f"{ONE_TIME}"
+        )
+
     def winback_text(self, view, code):
         price = "$10 instead of $15" if view.get("founding") else "$25 instead of $30"
         return (
@@ -242,9 +277,12 @@ class ProNudgeWorker:
                  if _discord_of(r) == uid and r["id"] not in seen]
         if any(entitled(r, self.pro._paid_ids(rows)) for r in rows):
             return None, "has_pro"
-        kind = self._kind(rows, joined, float(self.store.setting("launch_at")),
-                          self.store.setting("existing_ok") == "1")
-        if kind is None or self.store.history().get(uid, {}).get(kind, "code") != "code":
+        done = self.store.history().get(uid, {})
+        kind = self._kind(uid, rows, joined, now,
+                          launch_at=float(self.store.setting("launch_at")),
+                          existing_ok=self.store.setting("existing_ok") == "1", done=done,
+                          trial_sent=self.store.sent_times("trial"))
+        if kind is None or done.get(kind, "code") != "code":
             return kind, "held"
         view = self.pro.member_view(uid)
         if view.get("active"):
@@ -255,15 +293,19 @@ class ProNudgeWorker:
             content = self.trial_text(view, count)
             code = None
         else:
-            code = self.store.code(uid) or ("back" + secrets.token_hex(4))
+            if kind == "offer" and not view.get("trial"):
+                return kind, "no_link"  # the offer promises a free trial
+            prefix, days = _CODED[kind]
+            code = self.store.code(uid, kind) or (prefix + secrets.token_hex(4))
             self.store.record(uid, kind, "code", now, code=code)
-            expires = datetime.fromtimestamp(now + WINBACK_DAYS * 86400, timezone.utc)
+            expires = datetime.fromtimestamp(now + days * 86400, timezone.utc)
             self.provider.create_winback_promo(
                 code, amount_off=WINBACK_OFF_DOLLARS,
                 expires_at=expires.strftime("%Y-%m-%dT%H:00:00.000Z"),
-                idempotency_key=f"winback:{uid}:{code}")
+                idempotency_key=f"{kind}:{uid}:{code}")
             url = view["url"] + ("&" if "?" in view["url"] else "?") + urlencode({"promoCode": code})
-            content = self.winback_text({**view, "url": url}, code)
+            text = self.offer_text if kind == "offer" else self.winback_text
+            content = text({**view, "url": url}, code)
         self.store.record(uid, kind, "sending", now, code=code)
         try:
             self._dm(uid, content)

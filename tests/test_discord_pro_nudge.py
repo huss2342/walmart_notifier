@@ -92,12 +92,12 @@ def worker(tmp_path, members, rows=(), *, launch=NOW - 10 * DAY, existing_ok=Fal
 
 
 NEW = "5" * 18      # joined after launch, 3 days ago
-FRESH = "6" * 18    # joined 1 day ago
+FRESH = "6" * 18    # joined 12 hours ago
 OLD = "7" * 18      # joined before launch
 
 
-def test_new_member_gets_trial_link_once_after_two_days(tmp_path):
-    w, discord, _ = worker(tmp_path, [member(NEW, NOW - 3 * DAY), member(FRESH, NOW - DAY)])
+def test_new_member_gets_trial_link_once_after_a_day(tmp_path):
+    w, discord, _ = worker(tmp_path, [member(NEW, NOW - 3 * DAY), member(FRESH, NOW - DAY / 2)])
     assert w.scan() == {"sent": 1}
     [(to, text)] = discord.sent
     assert to == NEW and "https://whop.com/checkout/" in text and "3 free Pro days" in text
@@ -214,3 +214,51 @@ def test_dm_relay_strips_formatting_from_names(name):
     DMRelay(Client(), lambda: OWNER, clock=lambda: NOW).forward(NEW, name, "hi")
     assert "**x**" not in sent[0]["content"].split("(")[0].replace("**DM", "")
     assert sent[0]["allowed_mentions"]["parse"] == []
+
+
+def test_new_member_who_never_starts_trial_gets_one_discount_offer(tmp_path):
+    joined = NOW - 2 * DAY
+    w, discord, provider = worker(tmp_path, [member(NEW, joined)])
+    assert w.scan() == {"sent": 1}  # day 2: the trial DM
+    for day in (3, 4):  # too soon after joining
+        w.clock = lambda: joined + day * DAY
+        assert w.plan() == []
+    w.clock = lambda: joined + 5 * DAY
+    assert w.scan() == {"sent": 1}
+    [(code, off, key)] = provider.promos
+    assert off == 5 and code.startswith("deal") and key.startswith("offer:")
+    text = discord.sent[1][1]
+    assert code.upper() in text and f"promoCode={code}" in text
+    assert "3 free days" in text and "$10 instead of $15" in text and "good for 3 days" in text
+    w.clock = lambda: joined + 30 * DAY
+    assert w.plan() == []  # never a third message
+    assert len(discord.sent) == 2
+
+
+def test_offer_waits_two_days_after_a_late_trial_dm(tmp_path):
+    joined = NOW - 5 * DAY
+    w, discord, _ = worker(tmp_path, [member(NEW, joined)])
+    w.scan()  # bot was down: the trial DM only goes out on day 5
+    w.clock = lambda: NOW + DAY
+    assert w.plan() == []
+    w.clock = lambda: NOW + 2 * DAY
+    assert [k for _, _, k, _ in w.plan()] == ["offer"]
+
+
+def test_no_offer_for_existing_members_or_closed_dms(tmp_path):
+    w, discord, _ = worker(tmp_path, [member(OLD, NOW - 30 * DAY), member(NEW, NOW - 3 * DAY)],
+                           existing_ok=True)
+    discord.closed.add(NEW)
+    w.scan()
+    assert [to for to, _ in discord.sent] == [OLD]
+    w.clock = lambda: NOW + 10 * DAY
+    assert w.plan() == []
+
+
+def test_no_offer_once_trial_started(tmp_path):
+    joined = NOW - 2 * DAY
+    w, discord, provider = worker(tmp_path, [member(NEW, joined)])
+    w.scan()
+    provider.rows.append(membership(NEW, "trialing", NOW))
+    w.clock = lambda: joined + 6 * DAY
+    assert w.plan() == []
