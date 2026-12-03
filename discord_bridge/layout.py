@@ -69,8 +69,10 @@ MEMBER_ACTION_DENY = SEND_MESSAGES | EMBED_LINKS
 EVERYONE_PERMISSIONS = ADD_REACTIONS | SEND_MESSAGES | READ_MESSAGE_HISTORY
 # Community moderator (added 2026-11-25): timeout, kick and delete messages in
 # channels the mod can already read. No ban, roles, channels or invites; Pro
-# access still comes only from the Pro role, never from Mod.
-MODERATOR_PERMISSIONS = KICK_MEMBERS | MANAGE_MESSAGES | MODERATE_MEMBERS
+# access still comes only from the Pro role, never from Mod. Mention Everyone
+# (2026-12-03) lets the mod ping @Free/@Pro etc. where they can post; roles
+# themselves stay unmentionable so ordinary members can't mass-ping.
+MODERATOR_PERMISSIONS = KICK_MEMBERS | MANAGE_MESSAGES | MODERATE_MEMBERS | MENTION_EVERYONE
 # What Mod may do in #mod-feedback.
 MODERATOR_CHANNEL_ALLOW = READER_PERMISSIONS | SEND_MESSAGES | EMBED_LINKS | ATTACH_FILES
 # The only private channels Mod can see. The owner granted #collector-health

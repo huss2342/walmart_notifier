@@ -287,7 +287,7 @@ def _role_findings(
                 findings.append(f"Role {role_id}: role is mentionable.")
             if permissions & ~(MODERATOR_PERMISSIONS | harmless):
                 findings.append(
-                    f"Mod role {role_id}: only Kick, Timeout and Manage Messages are permitted."
+                    f"Mod role {role_id}: only Kick, Timeout, Manage Messages and Mention Everyone are permitted."
                 )
             continue
         if role_id == membership_role_id:

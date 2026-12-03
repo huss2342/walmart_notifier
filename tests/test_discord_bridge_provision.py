@@ -1067,6 +1067,7 @@ def _add_mod_role(client, state, permissions):
 def test_mod_role_with_moderation_bits_and_feedback_access_passes_audit(tmp_path):
     client, _, state = apply_server(tmp_path)
     mod, feedback = _add_mod_role(client, state, MODERATOR_PERMISSIONS)
+    assert MODERATOR_PERMISSIONS & (1 << 17)  # Mention Everyone: mod can ping @Free/@Pro
     assert audit(client, GUILD, state) == {**audit(client, GUILD, state), "ok": True}
     # Mod reads #mod-feedback, only views #collector-health, sees no other private channel.
     assert client.permissions(feedback["id"], [mod["id"]]) & VIEW
