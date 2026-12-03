@@ -1114,3 +1114,23 @@ def test_mod_channel_grant_is_capped_at_the_feedback_grant():
              "moderator": "300000000000000011"}
     with pytest.raises(ValueError):
         permission_overwrites(GUILD, BOT, roles, ops, moderator_allow=MODERATOR_CHANNEL_ALLOW | 8)
+
+
+def test_everyone_send_and_history_base_keeps_bot_channels_read_only(tmp_path):
+    # 2026-12-03: @everyone holds Send Messages + Read Message History guild-wide
+    # so members the owner adds to their own private channels can read and post.
+    from discord_bridge.layout import EVERYONE_PERMISSIONS
+
+    client, _, state = apply_server(tmp_path)
+    everyone = next(role for role in client.roles if role["id"] == GUILD)
+    everyone["permissions"] = str(EVERYONE_PERMISSIONS)
+    starter, pro = state["roles"]["starter"], state["roles"]["pro"]
+    chat = {
+        state["categories"]["community"],
+        *(state["channels"][key] for key in ("general", "feature-requests")),
+    }
+    for memberships in ([], [starter], [pro], [starter, pro]):
+        for channel_id in (*state["categories"].values(), *state["channels"].values()):
+            permissions = client.permissions(channel_id, memberships)
+            assert bool(permissions & SEND) is (channel_id in chat), channel_id
+    assert audit(client, GUILD, state)["ok"]

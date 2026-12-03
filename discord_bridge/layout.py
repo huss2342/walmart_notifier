@@ -60,9 +60,13 @@ PROVISION_PERMISSIONS = (
 # Other member actions stay unavailable through zero base permissions and the
 # strict guild-role audit; channel rules only need these posting restrictions.
 MEMBER_ACTION_DENY = SEND_MESSAGES | EMBED_LINKS
-# Sole guild-wide grant on @everyone (set by the owner; the bot never holds it).
-# Channel overwrites never deny it, so members react wherever they can read.
-EVERYONE_PERMISSIONS = ADD_REACTIONS
+# Guild-wide grants on @everyone (set by the owner; the bot never holds them).
+# Channel overwrites never deny Add Reactions, so members react wherever they
+# can read. Send Messages and Read Message History (2026-12-03) make anyone the
+# owner adds to a channel of their own able to read and post there; every
+# bot-only channel/category denies Send Messages to @everyone (MEMBER_ACTION_DENY),
+# so alert channels stay read-only.
+EVERYONE_PERMISSIONS = ADD_REACTIONS | SEND_MESSAGES | READ_MESSAGE_HISTORY
 # Community moderator (added 2026-11-25): timeout, kick and delete messages in
 # channels the mod can already read. No ban, roles, channels or invites; Pro
 # access still comes only from the Pro role, never from Mod.
