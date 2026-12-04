@@ -2,6 +2,36 @@
 
 Updated November 12, 2026 (America/Chicago).
 
+## Coverage loop run 4 (December 4; no code change, 2.32.11 still not reloaded)
+
+2.32.11 is not running: Chrome's last_update_time for the extension is still
+2026-11-30 10:24:45 CST and every browser-diagnostics event reports
+`extensionVersion` 2.32.10. The 8 error reads of ~10.2 s since Dec 3 are Walmart
+HTTP 520 answers, not the 2.32.11 abort (an abort has no status). So this window
+measured 2.32.10 again.
+New 48 h, Dec 2 10:00 - Dec 4 10:00 (`delay_bounds.py --hours 48.03`):
+**80 of 97 new $80+ items surely on time, 82.5%.** No alert-server outage
+(longest gap between reads 26 s) and no degraded stretch (fast reads 46/min;
+one half-hour at 33.9/min, Dec 4 02:00). Since the 2.32.10 reload, 95.6 h:
+124/149, 83.2% (data/opt-20261126/remeasure-20261204-1001.txt).
+Late 17: member searches 9 (bounds 490-1805 s: 'camera' 1805 s, 'cabinet' 739 s,
+'storage' 636 s, 'workout' 598 s, 'exercise' and 'christmas' 552 s, 'android'
+511 s, 'gaming' 2 items 493 s; none of these words was hot, and lists showed the
+items 4-11 min later or never); requests tab 7 (5 never seen by any fast read:
+two Treocho items at q=furniture p1 pos 1-2, which hot 'furniture' read 9 s
+before and 40 s after did not hold, two heated hoodies at q=gifts p2/p3, a
+garbage can; the same never-listed ANYHOME plate at q=kitchen p10 as runs 2-3;
+a sticker printer that lists showed 164 s later); departments tab 1 (office
+chair, price_high p2 195 s later). The tab-only items are not reachable by
+fast reads at any rate. Member-search items would need every member search
+read within 60 s; a smaller hot set (4 places of ~1.15 reads/min each moved to
+member searches) only takes them from ~9 to ~6 min, still late.
+No scheduler change: 2.32.11 is unmeasured, and stacking a change would hide it.
+Owner must reload the extension (chrome://extensions, reload). Rollback: none
+(docs only).
+Next run: read Chrome's last_update_time; if it moved, run
+`python data/opt-20261126/remeasure.py --since "<that time>"`.
+
 ## Coverage loop run 3 (December 2; extension 2.32.11 reload pending, no backend change)
 
 First measurement of 2.32.10 (reload Nov 30 10:24:45 CST, Chrome last_update_time,
